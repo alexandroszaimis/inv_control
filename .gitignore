@@ -1,0 +1,37 @@
+### AL ###
+#Template for AL projects for Dynamics 365 Business Central
+#launch.json folder
+# STM32CubeIDE / Eclipse
+.settings/
+.project
+.cproject
+
+# Build output
+Debug/
+Release/
+*.elf
+*.bin
+*.hex
+*.map
+*.o
+*.d
+*.su
+*.lst
+
+# STM32CubeMX code generation backups
+*.launch
+*.log
+*.bak
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Python virtualenvs or tools
+__pycache__/
+*.pyc
+venv/
+
+# Misc
+*.swp
+*.tmp
