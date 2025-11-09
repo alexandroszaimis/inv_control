@@ -131,6 +131,14 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
   dwt_init_cycle_counter();
+  bool st = settings_load_from_flash(&settings);
+  if(st == false)
+  {
+	  sett_control.reset_flash = 1;
+	  handle_settings(&settings);
+  }
+
+  logger_init_table();
   /* USER CODE END 1 */
 
   /* MPU Configuration--------------------------------------------------------*/
@@ -189,14 +197,6 @@ int main(void)
   MX_USB_DEVICE_Init();
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
-
-  if(settings_load_from_flash(&settings) == false)
-  {
-	  sett_control.reset_flash = 1;
-	  handle_settings(&settings);
-  }
-
-  logger_init_table();
 
   if (settings.motor_connection == Y)
   {

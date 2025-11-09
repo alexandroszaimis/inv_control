@@ -78,61 +78,6 @@ typedef struct PACKED
 } monitor_struct_t;
 PACKED_STRUCT_END
 
-//uint8_t uart_send_data(uint32_t tx_time)
-//{
-//	uint8_t status = 0;
-//
-//	uarttime = TIME_US() - uarttime;
-//
-//	if(uarttime > tx_time){
-//
-//		uart_append_tx_data();
-//
-//		status = HAL_UART_Transmit_DMA(&huart8, (uint8_t *)uartTxData, sizeof(uartTxData));
-//
-//		uarttime = TIME_US();
-//	}
-//	return status;
-//}
-//
-//uint16_t usbcnt = 0;
-//
-//void uart_append_tx_data()
-//{
-//	if(settings.mode == FOC || settings.mode == V_F)
-//	{
-//		uart_temp_data[0] = foc_out.Id_ref;
-//		uart_temp_data[1] = foc_out.Id;
-//		uart_temp_data[3] = 0;
-//
-//		uart_temp_data[2] = foc_out.Iq_ref;
-//		uart_temp_data[4] = foc_out.Iq;
-//
-//		uart_temp_data[6] = foc_out.motor_rpm_actual;
-//		uart_temp_data[7] = inc_enc.velocity_tmp *60.0/M_TWOPI;
-//
-//		uart_temp_data[8] = sqrtf(powf(ctrl.Vd_sat, 2.0f) + powf(ctrl.Vq_sat, 2.0f))*M_SQRT3/M_SQRT2;
-//	}
-//	if(settings.mode == DTC_LUT || settings.mode == DTC_SVM)
-//	{
-//		uart_temp_data[9] = (float)usbcnt;
-//		uart_temp_data[1] = dtc.psi_actual;
-//		uart_temp_data[3] = dtc.psi_ref;
-//		uart_temp_data[2] = dtc.trq_ref;
-//		uart_temp_data[4] = dtc.trq_actual;
-//		uart_temp_data[6] = foc_out.motor_rpm;
-//		uart_temp_data[7] = dtc.V1_fb;
-//		uart_temp_data[8] = igbt_temp.temp;
-//	}
-//
-//	usbcnt++;
-//
-//	memcpy(uartTxData, uart_temp_data, sizeof(uart_temp_data));
-//
-//	uartTxData[248] = '\r';
-//	uartTxData[249] = '\n';
-//}
-
 //static volatile uint16_t idx_usb;
 static volatile uint8_t usb_cplt_flag,usb_hlf_cplt_flag;
 uint32_t tick_usb_dat,time_usb_dat;
@@ -302,37 +247,26 @@ void usb_send_data(uint8_t *buf, uint32_t len, uint8_t cmd)
 //    uint8_t frame[FRAME_FIXED + PAYLOAD_SIZE + CRC_SIZE];
     uint32_t pos = 0;
 
-    // ---- HEADER (4B) ----
-    memcpy(&frame[pos], &HEADER_LE, 4);
+    memcpy(&frame[pos], &HEADER_LE, HEADER_SIZE);
     pos += 4;
 
-    // ---- CMD (1B): SEND_SETTINGS ----
     frame[pos++] = cmd;
 
-    // ---- LEN (2B): 1024 ----
     frame[pos++] = (uint8_t)(len & 0xFF);
     frame[pos++] = (uint8_t)(len >> 8);
 
-    // ---- PAYLOAD: struct + zero-pad ----
     memset(&frame[pos], 0x00, PAYLOAD_SIZE);
     memcpy(&frame[pos], buf, len);
     pos += len;
 
-    // ---- CRC ----
-    // over [CMD + LEN + PAYLOAD]
     uint16_t crc = crc16_ccitt(&frame[4], 1 + 2 + len);
     frame[pos++] = (uint8_t)(crc & 0xFF);
     frame[pos++] = (uint8_t)(crc >> 8);
 
-    // ---- USB TX ----
-    // You should use your USB CDC TX here
-    // Will auto-chunk into 64B packets (normal)
     st = CDC_Transmit_HS(frame, pos);
     if(st == 0) HAL_GPIO_TogglePin(CAN1_IND_GPIO_Port, CAN1_IND_Pin);
     else HAL_GPIO_WritePin(CAN1_IND_GPIO_Port, CAN1_IND_Pin, 1);
 }
-
-
 
 uint32_t rx_header;
 uint8_t  rx_cmd;
@@ -432,53 +366,60 @@ int8_t usb_get_settings(const uint8_t *payload, uint16_t payload_len)
 }
 
 uint16_t log_buf[16];
-float val1,val2,val3;
-// ---- ISR: accumulate directly into the proper half's payload (no memcpy) ----
+
+static inline void write_half_header(uint8_t *frame) {
+    *(uint32_t*)(frame + 0)                      = HEADER_LE;
+    *(uint8_t * )(frame + HEADER_SIZE)           = CMD_LOG_PAYLOAD;
+    *(uint16_t*)(frame + HEADER_SIZE + CMD_SIZE) = HALF_BYTES;
+}
+
 void usb_accumulate_data(void)
 {
-    // choose which half we're filling
-    uint8_t *frame = (idx_usb < HALF_SAMPLES) ? usbTxHalf0 : usbTxHalf1;
-    uint32_t pos    = (idx_usb < HALF_SAMPLES) ? idx_usb : (idx_usb - HALF_SAMPLES);
+    uint32_t ch = settings.log_channels;
+    if (ch == 0 || ch > HALF_SAMPLES) return;  // hard guard
 
-    // write header once at the start of each half
-    if (pos == 0) {
-        *(uint32_t*)(frame + 0) = HEADER_LE;   // little-endian magic
-        *(uint8_t*)(frame + HEADER_SIZE) = CMD_LOG_PAYLOAD;
-        *(uint16_t*)(frame + HEADER_SIZE+CMD_SIZE) = HALF_BYTES;
-    }
+    // Which half, and position (in 16-bit samples) within that half
+    uint8_t  *frame = (idx_usb < HALF_SAMPLES) ? usbTxHalf0 : usbTxHalf1;
+    uint32_t  pos   = (idx_usb < HALF_SAMPLES) ? idx_usb     : (idx_usb - HALF_SAMPLES);
+    uint16_t *tx16  = (uint16_t*)(frame + FRAME_HDR_SIZE);
 
-    // payload pointer for this half
-    uint16_t *tx16 = (uint16_t*)(frame + FRAME_HDR_SIZE);
+    if (pos == 0) write_half_header(frame);
 
+    // Pull one sample set
     get_log_buf(log_buf);
 
-    for(int i=0; i<CHANNELS; i++)
-    {
-    	tx16[pos + i] = log_buf[i];
+    uint32_t remaining = HALF_SAMPLES - pos;
+    if (ch <= remaining) {
+        // Fast path: fits entirely
+        memcpy(&tx16[pos], log_buf, ch * sizeof(uint16_t));
+        idx_usb += ch;
+
+        if (idx_usb == HALF_SAMPLES)           { half0_ready = 1; }
+        else if (idx_usb == 2u * HALF_SAMPLES) { half1_ready = 1; idx_usb = 0; }
+    } else {
+        // Split write across the boundary: tail then head
+        uint32_t first  = remaining;
+        uint32_t second = ch - first;
+
+        memcpy(&tx16[pos], log_buf, first * sizeof(uint16_t));
+        idx_usb += first;
+
+        if (idx_usb == HALF_SAMPLES)           { half0_ready = 1; }
+        else if (idx_usb == 2u * HALF_SAMPLES) { half1_ready = 1; idx_usb = 0; }
+
+        // Move to next half
+        frame = (idx_usb < HALF_SAMPLES) ? usbTxHalf0 : usbTxHalf1;
+        tx16  = (uint16_t*)(frame + FRAME_HDR_SIZE);
+
+        write_half_header(frame);
+        memcpy(&tx16[0], &log_buf[first], second * sizeof(uint16_t));
+        idx_usb += second;
+
+        if (idx_usb == HALF_SAMPLES)           { half0_ready = 1; }
+        else if (idx_usb == 2u * HALF_SAMPLES) { half1_ready = 1; idx_usb = 0; }
     }
-//    // write one sample set (advance 'pos' by CHANNELS later)
-//    tx16[pos + 0] = (uint16_t)TIME_US();
-//    tx16[pos + 1] = (int16_t)((int32_t)(1));//* 100000.0f) >> 8);
-//    tx16[pos + 2] = (int16_t)((int32_t)(2));//    * 100000.0f) >> 8);
-//    tx16[pos + 3] = (int16_t)((int32_t)(3));//   * 100000.0f) >> 8);
-//    tx16[pos + 4] = (int16_t)((int32_t)(4));// * 100000.0f) >> 8);
-//    tx16[pos + 5] = (int16_t)((int32_t)(5));// 	   * 1000.0f) >> 8);
-//    tx16[pos + 6] = (int16_t)((int32_t)(6));// 	   * 1000.0f) >> 8);
-//    tx16[pos + 7] = (int16_t)((int32_t)(7));//  * 100000.0f) >> 8);
-//    tx16[pos + 8] = (int16_t)((int32_t)(8));//  * 100000.0f) >> 8);
-//    tx16[pos + 9] = (int16_t)((int32_t)(9));// 	   * 100000.0f) >> 8);
-//    tx16[pos + 10] = (int16_t)((int32_t)(10));//    * 100000.0f) >> 8);
-//    tx16[pos + 11] = (int16_t)((int32_t)(11));//    * 100000.0f) >> 8);
-
-    idx_usb += CHANNELS;
-
-    if (idx_usb == HALF_SAMPLES)             half0_ready = 1;           // first half done
-    else if (idx_usb == 2*HALF_SAMPLES) {    half1_ready = 1; idx_usb = 0; } // second half done
-
-	  val1 = (float)((int16_t)log_buf[1] << 8)/100000.0;
-	  val2 = (float)((int16_t)log_buf[2] << 8)/100000.0;
-	  val3 = (float)(log_buf[14] << 8)/100000.0;
 }
+
 
 // ---- non-ISR context: send any ready half ----
 uint8_t usb_send_data_batch(void)

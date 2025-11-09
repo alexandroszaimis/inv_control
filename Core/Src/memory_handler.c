@@ -165,6 +165,8 @@ bool settings_load_from_flash(settings_t *out)
     if (crc != img->hdr.crc32) return false;
 
     memcpy(out, &img->data, sizeof(settings_t));
+    if (out->params_init_key != PARAMS_ARE_INITIALIZED_VALUE) return false;
+
     return true;
 }
 
