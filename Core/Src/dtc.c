@@ -507,7 +507,7 @@ void DTC_LUT_run(foc_type_t *foc)
 
 //	dtc_field_weakening_control(foc, &dtc);
 
-	if(ctrl.velocity_request == 0 && fabsf(foc_out.w1 < 2))
+	if((ctrl.velocity_request == 0 && ctrl.num_trq_req == 0) && fabsf(foc_out.w1 < 2))
 	{
 		ctrl.Iq_ref_nom = 0;
 	}
@@ -530,7 +530,7 @@ Errors_t DTC_SVM_run(foc_type_t *foc)
 
 	modified_DFO(foc, &dtc);
 
-	if(ctrl.velocity_request == 0 && fabsf(foc_out.w1 < 1))
+	if((ctrl.velocity_request == 0 && ctrl.num_trq_req == 0) && fabsf(foc_out.w1 < 1))
 	{
 		ctrl.Iq_ref_nom = 0;
 	}

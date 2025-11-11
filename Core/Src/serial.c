@@ -49,6 +49,7 @@ typedef struct PACKED
     float    pwr_actual;
 
     int16_t  motor_rpm;
+    int16_t  motor_rpm_actual;
     float    Vdc;
     float    Vdc_max;
     int16_t  num_max_trq;
@@ -86,7 +87,7 @@ uint32_t tick_usb_dat2,time_usb_dat2;
 
 uint32_t batch_cnt;
 
-uint16_t usb_temp_data[CHANNELS*BATCH_SAMPLES];
+uint16_t usb_temp_data[MAX_LOG_CHANNELS*BATCH_SAMPLES];
 
 uint32_t usbtime,usbtick;
 
@@ -198,6 +199,7 @@ void usb_rx_frame_ready(uint8_t cmd, const uint8_t *payload, uint16_t payload_le
 	{
 	case CMD_SEND_DATA:
 		usb_send_data_batch_flag = 1;
+		msgcnt = 0;
 		uscnt = 1;
 		break;
 	case CMD_STOP_DATA:
@@ -225,7 +227,7 @@ void usb_rx_frame_ready(uint8_t cmd, const uint8_t *payload, uint16_t payload_le
 		uscnt = 7;
 		break;
 	case CMD_REQUEST_DATA:
-		usb_reply_monitor();
+		if(!usb_tx_busy)usb_reply_monitor();
 		uscnt = 8;
 		break;
 	default:
@@ -282,7 +284,7 @@ float dumm_data;
 void capture_local_monitor(uint32_t time)
 {
 	gather_info_time = TIME_MS() - gather_info_tick;
-	if(usb_send_data_batch_flag && gather_info_time > time && temp_idx < sizeof(temp_buf))
+	if(usb_send_data_batch_flag && gather_info_time > time && temp_idx < (sizeof(temp_buf)-(sizeof(monitor_struct_t)+14)))
 	{
 		memcpy(&temp_buf[temp_idx], &ctrl.num_max_trq, sizeof(ctrl.num_max_trq));
 		temp_idx += sizeof(ctrl.num_max_trq);
@@ -372,7 +374,7 @@ static inline void write_half_header(uint8_t *frame) {
     *(uint8_t * )(frame + HEADER_SIZE)           = CMD_LOG_PAYLOAD;
     *(uint16_t*)(frame + HEADER_SIZE + CMD_SIZE) = HALF_BYTES;
 }
-
+uint8_t msgcnt_toggle;
 void usb_accumulate_data(void)
 {
     uint32_t ch = settings.log_channels;
@@ -418,30 +420,44 @@ void usb_accumulate_data(void)
         if (idx_usb == HALF_SAMPLES)           { half0_ready = 1; }
         else if (idx_usb == 2u * HALF_SAMPLES) { half1_ready = 1; idx_usb = 0; }
     }
+
+    msgcnt_toggle = (msgcnt_toggle) ? 0 : 1;
+    msgtoggle += (msgcnt_toggle) ? 1 : -1;
+    msgcnt++;
 }
 
 
-// ---- non-ISR context: send any ready half ----
+uint8_t reset_tx_buf;
 uint8_t usb_send_data_batch(void)
 {
     uint8_t st = USBD_OK;
 
-    if (half0_ready && !usb_tx_busy) {
-        half0_ready = 0;
-        usb_tx_busy = 1;
-        SCB_CleanDCache_by_Addr((uint32_t*)usbTxHalf0, PKT_BYTES);
-        st = CDC_Transmit_HS(usbTxHalf0, PKT_BYTES);   // send header+payload
-        if (st != USBD_OK) usb_tx_busy = 0;           // allow retry if start failed
-    }
+    if(usb_send_data_batch_flag)
+    {
+    	if (half0_ready && !usb_tx_busy) {
+    		half0_ready = 0;
+    		usb_tx_busy = 1;
+    		SCB_CleanDCache_by_Addr((uint32_t*)usbTxHalf0, PKT_BYTES);
+    		st = CDC_Transmit_HS(usbTxHalf0, PKT_BYTES);   // send header+payload
+    		if (st != USBD_OK) usb_tx_busy = 0;           // allow retry if start failed
+    	}
 
-    if (half1_ready && !usb_tx_busy) {
-        half1_ready = 0;
-        usb_tx_busy = 1;
-        SCB_CleanDCache_by_Addr((uint32_t*)usbTxHalf1, PKT_BYTES);
-        st = CDC_Transmit_HS(usbTxHalf1, PKT_BYTES);
-        if (st != USBD_OK) usb_tx_busy = 0;
+    	if (half1_ready && !usb_tx_busy) {
+    		half1_ready = 0;
+    		usb_tx_busy = 1;
+    		SCB_CleanDCache_by_Addr((uint32_t*)usbTxHalf1, PKT_BYTES);
+    		st = CDC_Transmit_HS(usbTxHalf1, PKT_BYTES);
+    		if (st != USBD_OK) usb_tx_busy = 0;
+    	}
+    	reset_tx_buf = 0;
     }
-
+    else if(!usb_send_data_batch_flag && !reset_tx_buf)
+    {
+    	memset(usbTxHalf0, 0, PKT_BYTES);
+    	memset(usbTxHalf1, 0, PKT_BYTES);
+    	idx_usb = 0;
+    	reset_tx_buf = 1;
+    }
     return st;
 }
 
@@ -515,7 +531,8 @@ void fill_monitor_struct(monitor_struct_t *m)
     m->Vdc             = foc_out.Vdc;
     m->motor_temp      = motor_temp.temp;
 
-    m->motor_rpm       = (int16_t)foc_out.motor_rpm;      // <- see note above
+    m->motor_rpm       = (int16_t)foc_out.motor_rpm;
+    m->motor_rpm_actual       = (int16_t)foc_out.motor_rpm_actual;
     m->igbt_temp       = igbt_temp.temp;
 
     m->nom_rpm         = mot_par.nom_rpm;

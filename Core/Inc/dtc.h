@@ -26,12 +26,12 @@ typedef struct
 	float psi_angle;
 	float psi_angle_6;
 	float psi_angle_prv;
-	uint8_t sector;
+	uint16_t sector;
 	int8_t dtrq;
 	int8_t dpsi;
 
 	uint8_t arr_line;
-	uint8_t vector;
+	uint16_t vector;
 	uint8_t prcntg;
 	uint8_t sw_table_out[3];
 

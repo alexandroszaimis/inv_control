@@ -15,10 +15,9 @@
 
 #define USB_SETTINGS_BUF_SIZE 1024+9
 
-#define CHANNELS 12
 #define BATCH_SAMPLES 2000
 
-#define HALF_SAMPLES (CHANNELS * (BATCH_SAMPLES/2))
+#define HALF_SAMPLES (MAX_LOG_CHANNELS * (BATCH_SAMPLES/2))
 #define HALF_BYTES   (HALF_SAMPLES * sizeof(uint16_t))
 
 // --- sizes ---
@@ -31,7 +30,7 @@
 #define CRC_SIZE     2
 #define MAX_FRAME            (FRAME_HDR_SIZE + PAYLOAD_SIZE + 2u)
 
-#define HALF_SAMPLES   (CHANNELS * (BATCH_SAMPLES/2))
+#define HALF_SAMPLES   (MAX_LOG_CHANNELS * (BATCH_SAMPLES/2))
 #define HALF_BYTES     (HALF_SAMPLES * sizeof(uint16_t))
 #define PKT_BYTES      (FRAME_HDR_SIZE + HALF_BYTES)
 

@@ -27,7 +27,7 @@
 #define DEF_TIMING				0
 #define DEF_MODE     			FOC
 #define DEF_SENS_CONTROL        1
-#define DEF_ZERO_SEQ            THIRD_HARMONIC_INJECTION
+#define DEF_ZERO_SEQ            MIN_MAX_INJECTION
 #define DEF_FS_TRQ				40				/*for SYNC sampling_type, fsw is fs_trq/2, for ASYNC it is defined in dtc init*/
 #define DEF_FSW					20
 #define DEF_FS_SPD			    5
@@ -77,6 +77,7 @@
 #define DEF_MCM_TRISE					60e-3
 #define DEF_SCVM_TRISE					60e-3
 #define DEF_FW_TRISE					10*DEF_CC_TRISE
+#define DEF_FOC_LAMDA					1.5
 #define DEF_CURRENT_RAMP_TIME			100.0f 			/*ms, time for the ramp to reach the input when in CURRENT CONTROL MODE*/
 #define DEF_VELOCITY_RAMP_TIME			100.0f			/*ms, time for the ramp to reach the input when in SPEED CONTROL MODE*/
 #define DEF_SPEED_REF_OFFSET			50				/*rpm, offset of speed limiter reference*/
@@ -173,5 +174,5 @@
 #define POSITIVE_RPM_ERROR_THRESHOLD 2000			/*rpm, Above the max set velocity + threshold -> VELOCITY EXCEEDS MAXIMUM error*/
 #define NEGATIVE_RPM_ERROR_THRESHOLD 1000			/*rpm, Below the min set velocity + threshold -> VELOCITY EXCEEDS MAXIMUM error*/
 
-#define MAX_LOG_CHANNELS 12
+#define MAX_LOG_CHANNELS 16
 #endif /* INC_HARDCOREDEF_H_ */

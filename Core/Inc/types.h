@@ -371,6 +371,7 @@ typedef struct __attribute__((packed))
 	float mcm_trise;
 	float scvm_trise;
 	float fw_trise;
+	float foc_lamda;
 
 	float current_ramp_time;
 	float velocity_ramp_time;

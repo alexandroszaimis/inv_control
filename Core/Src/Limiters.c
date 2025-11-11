@@ -69,7 +69,12 @@ void Protection_Limiter_Monitor(Limiters *lim, ctrl_type_t *ctrl)
 	else{
 		limiter_status.StallLimiter = INACTIVE;
 	}
-
+	if((fabsf(ctrl->spd_iq_ref) < fabsf(ctrl->f32_trq_req_ramped)) && control_mode_command == TORQUE_CONTROL){
+		limiter_status.SpeedLimiter = ACTIVE;
+	}
+	else{
+		limiter_status.SpeedLimiter = INACTIVE;
+	}
 	if((lim->power_lim_Imax.I_max < settings.Imax_ph-0.1 && ctrl->Iq_ref_nom > 0.1) || (lim->power_lim_Imax.I_min > -(settings.Imax_ph-0.1) && ctrl->Iq_ref_nom < -0.1)){
 		limiter_status.PowerLimiter = ACTIVE;
 	}

@@ -280,11 +280,7 @@ int main(void)
 	  /*reset canbus*/
 	  can_state = CAN_BusOFF_Reset();
 
-	  if(usb_send_data_batch_flag)
-	  {
-		  usb_status = usb_send_data_batch();
-		  if(usb_status) Inverter_Error_Handler(COMMUNICATION_TIMEOUT_ERROR);
-	  }
+	  usb_status = usb_send_data_batch();
 	  capture_local_monitor(temp_time);
 
 	  handle_settings(&settings);

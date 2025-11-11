@@ -89,7 +89,7 @@ void CC_Controller_Init(ctrl_type_t *ctrl, motor_parameters_t *mot_par) {
 	mot_par->Id_nom = mot_par->psi_nom/(mot_par->LM);
 	mot_par->Id_min = mot_par->psi_min/(mot_par->LM);
 
-	ctrl->lamda  = 1.5;
+	ctrl->lamda  = settings.foc_lamda;
 	ctrl->w_delta =  0.1*mot_par->w_base;
 
 	switch(settings.motor_type)
@@ -622,7 +622,7 @@ CC_Output CC_Controller_Update(ctrl_type_t *ctrl)
     ctrl->dec_d = ctrl->foc_out->wr_control * mot_par.Lsig * ctrl->foc_out->Iq; //decoupling
     ctrl->dec_q = ctrl->foc_out->wr_control * mot_par.Lsig * ctrl->foc_out->Id;
 
-//    ctrl->Eq = ctrl->foc_out->wr_control * ctrl->foc_out->psi;		//back EMF
+    ctrl->Eq = ctrl->foc_out->wr_control * ctrl->foc_out->psi;		//back EMF
 
     ctrl->Vd_nonsat = (proportional_d + ctrl->integrator_d - ctrl->dec_d + ctrl->active_rd) ;			//d component
     ctrl->Vq_nonsat = (proportional_q + ctrl->integrator_q + ctrl->dec_q - ctrl->active_rq + ctrl->Eq);	//q component

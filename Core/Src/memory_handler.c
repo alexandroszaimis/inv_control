@@ -221,6 +221,7 @@ void set_default_settings(settings_t* settings)
 	settings->mcm_trise = DEF_MCM_TRISE;
 	settings->scvm_trise = DEF_SCVM_TRISE;
 	settings->fw_trise = DEF_FW_TRISE;
+	settings->foc_lamda = DEF_FOC_LAMDA;
 
 	settings->current_ramp_time = DEF_CURRENT_RAMP_TIME;
 	settings->velocity_ramp_time = DEF_VELOCITY_RAMP_TIME;

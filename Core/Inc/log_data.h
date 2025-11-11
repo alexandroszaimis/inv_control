@@ -10,6 +10,9 @@
 
 #include "ErrorHandling.h"
 
+extern uint16_t msgcnt;
+extern uint16_t msgtoggle;
+
 void logger_init_table();
 
 #endif /* INC_LOG_DATA_H_ */

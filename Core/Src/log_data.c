@@ -97,10 +97,13 @@ inline uint16_t encode(const log_entry_t *e)
 #define TIME_16MS()     (log_entry_t){ SRC_TIME_MS, 0, 0.0, 0 }
 #define TIME_16US()     (log_entry_t){ SRC_TIME_US, 0, 0.0, 0 }
 // ---------------------- LOG TABLE ----------------------
-
+uint16_t msgcnt;
+uint16_t msgtoggle;
 log_entry_t LOG_TABLE[] = {
 		TIME_16US(),
 		TIME_16MS(),
+		U16(&msgcnt),
+		U16(&msgtoggle),
 		F32(&foc_out.Id_ref, 1, 8),
 		F32(&foc_out.Iq_ref, 1, 8),
 		F32(&foc_out.Id, 1, 8),
@@ -113,14 +116,26 @@ log_entry_t LOG_TABLE[] = {
 		F32(&dtc.trq_ref, 1, 8),
 		F32(&dtc.psi_actual, 1, 8),
 		F32(&dtc.trq_actual, 1, 8),
-		U8(&dtc.sector),
-		U8(&dtc.vector),
+		U16(&dtc.sector),
+		U16(&dtc.vector),
 		F32(&foc_out.Ia_ph, 1, 8),
 		F32(&foc_out.Ib_ph, 1, 8),
-		F64(&pwrlim.pwr_ref,1, 8),
-		F64(&pwrlim.pwr_actual, 1, 8),
+		F32(&foc_out.I1, 1, 8),
+		F32(&foc_out.I2, 1, 8),
+		F32(&foc_out.I3, 1, 8),
+		F64(&foc_out.V1_inj, 1, 8),
+		F64(&foc_out.V2_inj, 1, 8),
+		F64(&foc_out.V3_inj, 1, 8),
+		F32(&pwrlim.pwr_ref,1, 8),
+		F32(&pwrlim.pwr_actual, 1, 8),
+		S16(&ctrl.velocity_request),
 		S16(&foc_out.motor_rpm),
-		F32(&foc_out.Vdc, 1, 8)
+		S16(&foc_out.motor_rpm_actual),
+		F32(&foc_out.Vdc, 1, 8),
+		U16(&TIM1->CCR1),
+		U16(&TIM1->CCR2),
+		U16(&TIM1->CCR3)
+
 };
 
 #define LOG_TABLE_COUNT sizeof(LOG_TABLE)/sizeof(LOG_TABLE[0])
