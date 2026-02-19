@@ -545,8 +545,8 @@ void fill_monitor_struct(monitor_struct_t *m)
     m->max_velocity    = ctrl.limit.max_velocity;
     m->min_velocity    = ctrl.limit.min_velocity;
 
-    m->cc_time = cc_time/550.0;
-    m->cc_ts   = fast_loop_ts/550.0;
-    m->sp_time = sp_time/550.0;
-    m->sp_ts   = slow_loop_ts/550.0;
+    m->cc_time = intervals.cc_time;
+    m->cc_ts   = intervals.cc_ts;
+    m->sp_time = intervals.sp_time;
+    m->sp_ts   = intervals.sp_ts;
 }

@@ -65,7 +65,7 @@ void Temp_Init(Supply *supply, IGBT_Temp *igbt_temp, Motor_Temp *motor_temp)
 	mov_avg_mcu_temp.sample_number = SUPPLY_ARRAY_SIZE;
 	mov_avg_mcu_temp.array = mcu_temp_arr;
 	/*Motor Temp sense constants*/
-	motor_temp->resistor = 499;
+	motor_temp->resistor = 1500;
 
 }
 /* Runs continuously to monitor IGBT temperature */
@@ -249,7 +249,11 @@ Errors_t MCU_Temp_sense(Supply *supply){
 	uint16_t ts_cal1 = *TS_CAL1;
 	uint16_t ts_cal2 = *TS_CAL2;
 
-	supply->mcu_temp = (TS_CAL2_TEMP - TS_CAL1_TEMP)/(ts_cal2 - ts_cal1) * (u16_mcu_temp_avg/16 - ts_cal1) + 30.0;
+	if(ts_cal1 - ts_cal2)
+		supply->mcu_temp = (TS_CAL2_TEMP - TS_CAL1_TEMP)/(ts_cal2 - ts_cal1) * (u16_mcu_temp_avg/16 - ts_cal1) + 30.0;
+
+	else
+		supply->mcu_temp = 0;
 
 	if(supply->mcu_temp > settings.mcu_max_temp){
 		return MCU_OVERTEMP;

@@ -76,18 +76,14 @@ void CC_Controller_Init(ctrl_type_t *ctrl, motor_parameters_t *mot_par) {
 	mot_par->w_base = settings.no_load_rpm*settings.np*2.0*M_PI/60.0;
 	mot_par->beta = mot_par->Lm / (mot_par->Lm + mot_par->Llr);
 	mot_par->LM = mot_par->beta * mot_par->Lm;
+	mot_par->Ls = mot_par->LM + mot_par->Lls;
+	mot_par->Lr = mot_par->LM + mot_par->Llr;
 	//		mot_par->LM = 0.3354;
 	mot_par->RR = pow(mot_par->beta, 2) * mot_par->Rr;
 	//		mot_par->RR = 2.106;
 	mot_par->Lsig = settings.Lsig;
 	//		mot_par->Lsig = (mot_par->Lls + mot_par->Llr);
 	mot_par->psi_nom = settings.psi_nom;
-	mot_par->psi_nom = (mot_par->V_base/mot_par->w_base)*sqrt((1-pow(mot_par->w_base*mot_par->Lsig/mot_par->Z_base, 2))/(1+2*mot_par->Lsig/mot_par->LM));
-	mot_par->psi_min = settings.psi_min;
-	mot_par->ksi = (mot_par->Lsig + mot_par->LM)/mot_par->Lsig;
-
-	mot_par->Id_nom = mot_par->psi_nom/(mot_par->LM);
-	mot_par->Id_min = mot_par->psi_min/(mot_par->LM);
 
 	ctrl->lamda  = settings.foc_lamda;
 	ctrl->w_delta =  0.1*mot_par->w_base;
@@ -95,6 +91,14 @@ void CC_Controller_Init(ctrl_type_t *ctrl, motor_parameters_t *mot_par) {
 	switch(settings.motor_type)
 	{
 	case INDUCTION:
+		mot_par->psi_nom = (mot_par->V_base/mot_par->w_base)*sqrt((1-pow(mot_par->w_base*mot_par->Lsig/mot_par->Z_base, 2))/(1+2*mot_par->Lsig/mot_par->LM));
+		mot_par->psi_min = settings.psi_min;
+		mot_par->ksi = (mot_par->Lsig + mot_par->LM)/mot_par->Lsig;
+		mot_par->Id_nom = mot_par->psi_nom/(mot_par->LM);
+		mot_par->Id_min = mot_par->psi_min/(mot_par->LM);
+		mot_par->Ld = mot_par->Lsig;
+		mot_par->Lq = mot_par->Lsig;
+
 		ctrl->Kp_d=ctrl->ac*mot_par->Lsig;
 		ctrl->Ki_d=pow(ctrl->ac, 2)*mot_par->Lsig;
 		ctrl->Kp_q=ctrl->ac*mot_par->Lsig;
@@ -145,7 +149,7 @@ void Spd_Controller_Gain_Calc(ctrl_type_t *ctrl)
 
 	if(mot_par.nom_rpm) spd_trise = settings.spdc_trise*2.0f*fabsf((float)foc_out.motor_rpm)/mot_par.nom_rpm;
 
-	spd_trise = SATURATE(spd_trise, settings.spdc_trise, 4*settings.spdc_trise);
+	spd_trise = SATURATE(spd_trise, settings.spdc_trise, settings.spdc_trise);
 
 	/*Saturate Output*/
 	if(invstatus.hw_status_type.critical_hw_status != HW_INVERTER_ENABLED)
@@ -466,6 +470,8 @@ float Spd_Controller_Update(ctrl_type_t *ctrl, float spd_ref, float lim_max, flo
 float unknowng = 0.001;
 float Iq_max, Iq_ref;
 uint8_t fw_en_flag;
+float fw_start_ma = 0.9;
+
 I_Output FW_Controller_Update(ctrl_type_t *ctrl, float Iq_ref_fw, float Id_nom, float Id_min){
 
 	switch(settings.motor_type){
@@ -474,7 +480,7 @@ I_Output FW_Controller_Update(ctrl_type_t *ctrl, float Iq_ref_fw, float Id_nom, 
 		ctrl->kfw = ctrl->afw/(2*mot_par.Ld*ctrl->foc_out->Vpeak * max(ctrl->wbase, fabs(ctrl->foc_out->w1)));
 
 		/*Calculate ideal Id for maximum torque, due to motor saliency*/
-		ctrl->Id_nom = mot_par.LdminusLq * mot_par.I_base * fabs(ctrl->foc_out->Iq_ref)/ ctrl->foc_out->psi;
+		ctrl->Id_nom = (mot_par.Ld - mot_par.Lq) * mot_par.I_base * fabs(ctrl->foc_out->Iq_ref)/ ctrl->foc_out->psi;
 
 		/*Anti-windup value for integrator, via output clamping*/
 		if(ctrl->Id_ref_nonsat > ctrl->Id_nom){
@@ -490,9 +496,8 @@ I_Output FW_Controller_Update(ctrl_type_t *ctrl, float Iq_ref_fw, float Id_nom, 
 		else if(ctrl->kfw < -1.0){
 			ctrl->kfw = -1.0;
 		}
-
 		/*Integrate Voltage*/
-		ctrl->v_mag = pow(ctrl->foc_out->Vpeak*settings.ma1max, 2.0) - pow(ctrl->Vd_nonsat, 2.0) - pow(ctrl->Vq_nonsat, 2.0);
+		ctrl->v_mag = pow(fw_start_ma*ctrl->foc_out->Vpeak, 2.0) - pow(ctrl->Vd_nonsat, 2.0) - pow(ctrl->Vq_nonsat, 2.0);
 
 		ctrl->Id_ref_nonsat =  ctrl->Id_ref_nonsat + ctrl->kfw * ctrl->Ts * ctrl->v_mag;
 
@@ -506,7 +511,7 @@ I_Output FW_Controller_Update(ctrl_type_t *ctrl, float Iq_ref_fw, float Id_nom, 
 		Idq_ref_output.Id_ref = ctrl->Id_ref_sat;
 
 		/*Saturate Iq_ref*/
-		ctrl->Iq_lim = sqrtf(pow(ctrl->limit.Imax, 2.0) + pow(ctrl->Id_ref_sat, 2.0));
+		ctrl->Iq_lim = sqrtf(powf(ctrl->limit.Imax, 2.0f) - powf(ctrl->Id_ref_sat, 2.0f));
 		break;
 	case INDUCTION:
 
@@ -539,7 +544,7 @@ I_Output FW_Controller_Update(ctrl_type_t *ctrl, float Iq_ref_fw, float Id_nom, 
 		}
 
 		/*Integrate Voltage*/
-		ctrl->v_mag = pow(ctrl->foc_out->Vpeak*settings.ma1max, 2.0) - pow(ctrl->Vd_nonsat, 2.0) - pow(ctrl->Vq_nonsat, 2.0);
+		ctrl->v_mag = pow(fw_start_ma*ctrl->foc_out->Vpeak*settings.ma1max, 2.0) - pow(ctrl->Vd_nonsat, 2.0) - pow(ctrl->Vq_nonsat, 2.0);
 
 		ctrl->Id_ref_nonsat =  ctrl->Id_ref_nonsat + ctrl->kfw * ctrl->Ts * ctrl->v_mag;
 
@@ -619,8 +624,8 @@ CC_Output CC_Controller_Update(ctrl_type_t *ctrl)
 	/*
 	* Compute output
 	*/
-    ctrl->dec_d = ctrl->foc_out->wr_control * mot_par.Lsig * ctrl->foc_out->Iq; //decoupling
-    ctrl->dec_q = ctrl->foc_out->wr_control * mot_par.Lsig * ctrl->foc_out->Id;
+    ctrl->dec_d = ctrl->foc_out->wr_control * mot_par.Lq * ctrl->foc_out->Iq; //decoupling
+    ctrl->dec_q = ctrl->foc_out->wr_control * mot_par.Ld * ctrl->foc_out->Id;
 
     ctrl->Eq = ctrl->foc_out->wr_control * ctrl->foc_out->psi;		//back EMF
 
@@ -654,9 +659,9 @@ CC_Output voltage_sat(ctrl_type_t *ctrl)
 
     /*Saturation for star connection should 1/sqrt(3) lower than delta connection sat*/
     /*3rd harmonic will be injected later, so output can be MA1MAX larger*/
-    ctrl->foc_out->Vpeak = ctrl->foc_out->Vdc*sett_control.D_coeff/2.0f;
+    ctrl->foc_out->Vpeak = ctrl->foc_out->Vdc/sett_control.Y_coeff;
 
-    Vnom = ctrl->foc_out->Vpeak * settings.ma1max;
+    Vnom = ctrl->foc_out->Vpeak;
     ctrl->Vmax = max(ctrl->Vtot, Vnom);
 
     ctrl->Vd_sat = Vd*Vnom/ctrl->Vmax;
@@ -675,8 +680,8 @@ CC_Output voltage_sat(ctrl_type_t *ctrl)
 	}
 
     /* Scale outputs in per unit for correct timer arr conversion */
-	Vdq_output.Vd = ctrl->Vd_sat / ctrl->foc_out->Vpeak;
-	Vdq_output.Vq = ctrl->Vq_sat / ctrl->foc_out->Vpeak;
+	Vdq_output.Vd = ctrl->Vd_sat * settings.ma1max/ ctrl->foc_out->Vpeak;
+	Vdq_output.Vq = ctrl->Vq_sat * settings.ma1max/ ctrl->foc_out->Vpeak;
 
 //	vmetro = sqrtf(powf(ctrl->Vd_sat, 2.0f) + powf(ctrl->Vq_sat, 2.0f));
 

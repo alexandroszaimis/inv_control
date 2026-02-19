@@ -53,7 +53,8 @@ uint32_t GetSector(uint32_t Address)
 #define SETTINGS_SLOT_SIZE    (128 * 1024UL)   // size of that sector (H7: depends on your option bytes)
 
 // --- Header so we can validate what we read back ---
-typedef struct {
+typedef struct __attribute__((packed))
+{
     uint32_t magic;    // 'SETS'
     uint16_t version;  // bump when struct layout changes
     uint16_t reserved; // align
@@ -89,20 +90,80 @@ static uint32_t crc32_calc(const void *data, size_t len)
     return ~crc;
 }
 
+//HAL_StatusTypeDef settings_save_to_flash(const settings_t *settings)
+//{
+//    if (!settings) return HAL_ERROR;
+//
+//    // Prepare the image in RAM
+//    settings_image_t img = {0};
+//    img.hdr.magic   = SETTINGS_MAGIC;
+//    img.hdr.version = SETTINGS_VERSION;
+//    img.hdr.reserved= 0;
+//    img.hdr.length  = (uint32_t)sizeof(settings_t);
+//    memcpy(&img.data, settings, sizeof(settings_t));
+//    img.hdr.crc32   = crc32_calc(&img.data, sizeof(settings_t));
+//
+//    // Compute total bytes to program
+//    const size_t total = sizeof(settings_image_t);
+//
+//    // Flash erase setup
+//    FLASH_EraseInitTypeDef erase = {0};
+//    uint32_t sector_err = 0;
+//
+//    erase.TypeErase    = FLASH_TYPEERASE_SECTORS;
+//    erase.Banks        = USER_CONFIG_BANK;
+//    erase.Sector       = GetSector(SETTINGS_SLOT_ADDR);
+//    erase.NbSectors    = 1;
+//    erase.VoltageRange = FLASH_VOLTAGE_RANGE_3;
+//
+//    HAL_StatusTypeDef st = HAL_FLASH_Unlock();
+//    if (st != HAL_OK) return st;
+//
+//    st = HAL_FLASHEx_Erase(&erase, &sector_err);
+//    if (st != HAL_OK) goto out_lock;  // sector_err can be inspected if needed
+//
+//    // Program in 32-byte units (FLASHWORD)
+//    // We’ll pack each chunk into a local 8x32-bit buffer.
+//    uintptr_t dst = (uintptr_t)SETTINGS_SLOT_ADDR;
+//    const uint8_t *src = (const uint8_t *)&img;
+//
+//    for (size_t off = 0; off < total; off += 32) {
+//    	__attribute__((aligned(32))) uint32_t scratch[8];  // 8*4 = 32 bytes
+//        size_t   remain = total - off;
+//        size_t   chunk  = (remain >= 32) ? 32 : remain;
+//
+//        // Fill scratch with payload, pad the tail (0xFF is common, but any is fine)
+//        memset(scratch, 0xFF, sizeof(scratch));
+//        memcpy(scratch, src + off, chunk);
+//
+//        st = HAL_FLASH_Program(FLASH_TYPEPROGRAM_FLASHWORD,
+//                               (uint32_t)(dst + off),
+//                               (uint64_t)(uintptr_t)scratch);
+//        if (st != HAL_OK) goto out_lock;
+//    }
+//
+//    // If you execute code from Flash, consider invalidating I-Cache after programming.
+//     SCB_InvalidateICache();  // optional on H7 if you ever execute near this region.
+//
+//out_lock:
+//    HAL_FLASH_Lock();
+//    return st;
+//}
+
+settings_image_t rd = {0};
 HAL_StatusTypeDef settings_save_to_flash(const settings_t *settings)
 {
     if (!settings) return HAL_ERROR;
 
-    // Prepare the image in RAM
-    settings_image_t img;
-    img.hdr.magic   = SETTINGS_MAGIC;
-    img.hdr.version = SETTINGS_VERSION;
-    img.hdr.reserved= 0;
-    img.hdr.length  = (uint32_t)sizeof(settings_t);
+    // Prepare the image in RAM (zeroed to avoid padding garbage)
+    settings_image_t img = {0};
+    img.hdr.magic    = SETTINGS_MAGIC;
+    img.hdr.version  = SETTINGS_VERSION;
+    img.hdr.reserved = 0;
+    img.hdr.length   = (uint32_t)sizeof(settings_t);
     memcpy(&img.data, settings, sizeof(settings_t));
-    img.hdr.crc32   = crc32_calc(&img.data, sizeof(settings_t));
+    img.hdr.crc32    = crc32_calc(&img.data, sizeof(settings_t));
 
-    // Compute total bytes to program
     const size_t total = sizeof(settings_image_t);
 
     // Flash erase setup
@@ -119,19 +180,17 @@ HAL_StatusTypeDef settings_save_to_flash(const settings_t *settings)
     if (st != HAL_OK) return st;
 
     st = HAL_FLASHEx_Erase(&erase, &sector_err);
-    if (st != HAL_OK) goto out_lock;  // sector_err can be inspected if needed
+    if (st != HAL_OK) goto out_lock;
 
     // Program in 32-byte units (FLASHWORD)
-    // We’ll pack each chunk into a local 8x32-bit buffer.
     uintptr_t dst = (uintptr_t)SETTINGS_SLOT_ADDR;
     const uint8_t *src = (const uint8_t *)&img;
 
     for (size_t off = 0; off < total; off += 32) {
-        uint32_t scratch[8];  // 8*4 = 32 bytes
-        size_t   remain = total - off;
-        size_t   chunk  = (remain >= 32) ? 32 : remain;
+        __attribute__((aligned(32))) uint32_t scratch[8]; // 32 bytes
+        size_t remain = total - off;
+        size_t chunk  = (remain >= 32) ? 32 : remain;
 
-        // Fill scratch with payload, pad the tail (0xFF is common, but any is fine)
         memset(scratch, 0xFF, sizeof(scratch));
         memcpy(scratch, src + off, chunk);
 
@@ -141,12 +200,59 @@ HAL_StatusTypeDef settings_save_to_flash(const settings_t *settings)
         if (st != HAL_OK) goto out_lock;
     }
 
-    // If you execute code from Flash, consider invalidating I-Cache after programming.
-    // SCB_InvalidateICache();  // optional on H7 if you ever execute near this region.
+    // Ensure flash programming completes and is visible to the core
+    __DSB();
+    __ISB();
+
+    // Invalidate caches for the programmed flash region so reads come from flash,
+    // not from a stale D-cache line.
+    // (Align start down to 32B, round length up to 32B)
+    uintptr_t start = (uintptr_t)SETTINGS_SLOT_ADDR;
+    uintptr_t start_aligned = start & ~(uintptr_t)31;
+    size_t    len_aligned   = (size_t)((total + (start - start_aligned) + 31) & ~((size_t)31));
+
+    SCB_InvalidateDCache_by_Addr((uint32_t *)start_aligned, (int32_t)len_aligned);
+    __DSB();
+    __ISB();
+
+    // Also safe to invalidate I-cache (not required for data reads, but harmless)
+    SCB_InvalidateICache();
+    __DSB();
+    __ISB();
+
+    // ---- DEBUG READBACK ----
+    // Read raw bytes from flash using a volatile pointer to force actual loads.
+    volatile const uint8_t *flashp = (volatile const uint8_t *)SETTINGS_SLOT_ADDR;
+    uint8_t *rdp = (uint8_t *)&rd;
+
+    for (size_t i = 0; i < total; i++) {
+        rdp[i] = flashp[i];
+    }
+
+    // Now you can inspect 'rd' in debugger, or compare it to what you wrote.
+    // If this fails, the flash content truly differs from 'img'.
+    if (memcmp(&rd, &img, total) != 0) {
+        // Optional: set a breakpoint here or return an error code.
+        // HAL_ERROR is generic; you could define your own status.
+        st = HAL_ERROR;
+        goto out_lock;
+    }
 
 out_lock:
     HAL_FLASH_Lock();
     return st;
+}
+
+static inline void invalidate_flash_read_cache(uint32_t addr, uint32_t size)
+{
+    const uint32_t line = 32u; // M7 D-cache line
+    uint32_t a = addr & ~(line - 1u);
+    uint32_t end = (addr + size + (line - 1u)) & ~(line - 1u);
+    uint32_t s = end - a;
+
+    SCB_InvalidateDCache_by_Addr((uint32_t*)a, (int32_t)s);
+    __DSB();
+    __ISB();
 }
 
 bool settings_load_from_flash(settings_t *out)
@@ -157,7 +263,8 @@ bool settings_load_from_flash(settings_t *out)
 
     // Basic header checks
     if (img->hdr.magic   != SETTINGS_MAGIC)   return false;
-    if (img->hdr.version <  1 || img->hdr.version > SETTINGS_VERSION) return false;
+    if (img->hdr.version <  1 || img->hdr.version > SETTINGS_VERSION)
+    	return false;
     if (img->hdr.length  != sizeof(settings_t)) return false;
 
     // CRC check
@@ -169,6 +276,60 @@ bool settings_load_from_flash(settings_t *out)
 
     return true;
 }
+
+settings_image_t img;
+
+volatile uint16_t img_size;
+
+//bool settings_load_from_flash(settings_t *out)
+//{
+//    if (!out) return false;
+//
+//    invalidate_flash_read_cache((uintptr_t)SETTINGS_SLOT_ADDR, sizeof(settings_image_t));
+//
+//    memcpy(&img, (uint32_t *)SETTINGS_SLOT_ADDR, sizeof(settings_image_t));
+//
+//    img_size = sizeof(settings_t);
+//    // Basic header checks
+//    if (img.hdr.magic   != SETTINGS_MAGIC)   return false;
+//    if (img.hdr.version <  1 || img.hdr.version > SETTINGS_VERSION)
+//    	return false;
+//    if (img.hdr.length  != sizeof(settings_t)) return false;
+//
+//    // CRC check
+//    uint32_t crc = crc32_calc(&img.data, sizeof(settings_t));
+//    if (crc != img.hdr.crc32) return false;
+//
+//    memcpy(out, &img.data, sizeof(settings_t));
+//    if (out->params_init_key != PARAMS_ARE_INITIALIZED_VALUE) return false;
+//
+//    return true;
+//}
+
+//bool settings_load_from_flash(settings_t *out)
+//{
+//    if (!out) return false;
+//
+////    invalidate_flash_read_cache((uintptr_t)SETTINGS_SLOT_ADDR, sizeof(settings_image_t));
+//
+//
+//   img = (const settings_image_t *)SETTINGS_SLOT_ADDR;
+//
+//    // Basic header checks
+//    if (img->hdr.magic   != SETTINGS_MAGIC)   return false;
+//    if (img->hdr.version <  1 || img->hdr.version > SETTINGS_VERSION)
+//    	return false;
+//    if (img->hdr.length  != sizeof(settings_t)) return false;
+//
+//    // CRC check
+//    uint32_t crc = crc32_calc(&img->data, sizeof(settings_t));
+//    if (crc != img->hdr.crc32) return false;
+//
+//    memcpy(out, &img->data, sizeof(settings_t));
+//    if (out->params_init_key != PARAMS_ARE_INITIALIZED_VALUE) return false;
+//
+//    return true;
+//}
 
 void set_default_settings(settings_t* settings)
 {
@@ -272,10 +433,11 @@ settings_t temp_settings;
 
 HAL_StatusTypeDef handle_settings(settings_t *settings)
 {
-	HAL_StatusTypeDef ret = HAL_OK;
+
+	volatile HAL_StatusTypeDef ret = HAL_OK;
 
 	if((sett_control.reset_flash || sett_control.save_to_flash)
-			&& invstatus.hw_status_type.critical_hw_status != HW_INVERTER_ENABLED)
+			&& invstatus.actual_state != INVERTER_ENABLE)
 	{
 		Timers_DeInit();
 
@@ -297,3 +459,178 @@ HAL_StatusTypeDef handle_settings(settings_t *settings)
 
 	return ret;
 }
+
+// ----------------- Config -----------------
+#define OFFSET_MAGIC      0x4F464653u  // 'OFFS'
+#define OFFSET_VERSION    0x0001u
+#define OFFSET_HDR_SIZE   32u          // MUST be 32B so payload starts 32B-aligned (FLASHWORD)
+
+// RESOLVER_OFFSET_ADDR must be 32-byte aligned for FLASHWORD programming
+// Example: #define RESOLVER_OFFSET_ADDR 0x080E0000u
+
+// ----------------- Types ------------------
+typedef struct __attribute__((packed)) {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t reserved;
+    uint32_t length;   // payload bytes (uint16_t array)
+    uint32_t crc32;    // CRC over payload bytes
+    uint8_t  pad[OFFSET_HDR_SIZE - 16u]; // pad header to exactly 32 bytes
+} offset_hdr_t;
+
+// ----------------- Save -------------------
+HAL_StatusTypeDef offset_save_to_flash(const uint16_t *offset_buf)
+{
+    if (!offset_buf) return HAL_ERROR;
+
+    // Must be 32-byte aligned for FLASHWORD programming
+    if (((uint32_t)RESOLVER_OFFSET_ADDR & 31u) != 0u) return HAL_ERROR;
+
+    const uint32_t payload_len = (uint32_t)(sizeof(uint16_t) * OFFSET_BUF_SIZE);
+
+    // Build header (32B)
+    offset_hdr_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic    = OFFSET_MAGIC;
+    hdr.version  = OFFSET_VERSION;
+    hdr.reserved = 0;
+    hdr.length   = payload_len;
+    hdr.crc32    = crc32_calc((const void*)offset_buf, (size_t)payload_len);
+
+    const uint32_t base         = (uint32_t)RESOLVER_OFFSET_ADDR;
+    const uint32_t payload_addr = base + (uint32_t)sizeof(offset_hdr_t); // +32, aligned
+    const size_t   total        = (size_t)sizeof(offset_hdr_t) + (size_t)payload_len;
+
+    // ---- Erase ----
+    FLASH_EraseInitTypeDef erase = {0};
+    uint32_t sector_err = 0;
+
+    erase.TypeErase    = FLASH_TYPEERASE_SECTORS;
+    erase.Banks        = USER_CONFIG_BANK;
+    erase.Sector       = GetSector(RESOLVER_OFFSET_ADDR);
+    erase.NbSectors    = 1; // IMPORTANT: total must fit in erased area
+    erase.VoltageRange = FLASH_VOLTAGE_RANGE_3;
+
+    HAL_StatusTypeDef st = HAL_FLASH_Unlock();
+    if (st != HAL_OK) return st;
+
+    // Avoid ISRs executing from flash while flash is busy
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+
+    st = HAL_FLASHEx_Erase(&erase, &sector_err);
+    if (st != HAL_OK) goto out_lock;
+
+    // ---- Program header + payload in 32-byte FLASHWORD chunks ----
+    __attribute__((aligned(32))) uint32_t scratch[8];
+
+    // 1) header (32 bytes exactly, one FLASHWORD)
+    memset(scratch, 0xFF, sizeof(scratch));
+    memcpy(scratch, &hdr, sizeof(hdr));
+
+    st = HAL_FLASH_Program(FLASH_TYPEPROGRAM_FLASHWORD,
+                           (uint32_t)base,
+                           (uint64_t)(uintptr_t)scratch);
+    if (st != HAL_OK) goto out_lock;
+
+    // 2) payload
+    const uint8_t *src = (const uint8_t*)offset_buf;
+    for (size_t off = 0; off < payload_len; off += 32) {
+        const size_t remain = payload_len - off;
+        const size_t chunk  = (remain >= 32) ? 32 : remain;
+
+        memset(scratch, 0xFF, sizeof(scratch));
+        memcpy(scratch, src + off, chunk);
+
+        st = HAL_FLASH_Program(FLASH_TYPEPROGRAM_FLASHWORD,
+                               (uint32_t)(payload_addr + (uint32_t)off),
+                               (uint64_t)(uintptr_t)scratch);
+        if (st != HAL_OK) goto out_lock;
+    }
+
+    __DSB();
+    __ISB();
+
+    // Invalidate D-cache for region we wrote
+    uintptr_t start = (uintptr_t)base;
+    uintptr_t start_aligned = start & ~(uintptr_t)31;
+    size_t len_aligned = (size_t)((total + (start - start_aligned) + 31) & ~(size_t)31);
+
+    SCB_InvalidateDCache_by_Addr((uint32_t *)start_aligned, (int32_t)len_aligned);
+    __DSB();
+    __ISB();
+
+    // ---- Verify (header + CRC of flash payload) ----
+    {
+        volatile const offset_hdr_t *fh = (volatile const offset_hdr_t *)base;
+
+        if (fh->magic != OFFSET_MAGIC ||
+            fh->version != OFFSET_VERSION ||
+            fh->length != payload_len ||
+            fh->crc32 != hdr.crc32)
+        {
+            st = HAL_ERROR;
+            goto out_lock;
+        }
+
+        volatile const void *flash_payload = (volatile const void *)payload_addr;
+        uint32_t flash_crc = crc32_calc((const void*)flash_payload, (size_t)payload_len);
+        if (flash_crc != hdr.crc32) {
+            st = HAL_ERROR;
+            goto out_lock;
+        }
+    }
+
+out_lock:
+    if (!primask) __enable_irq();
+    HAL_FLASH_Lock();
+    return st;
+}
+
+// ----------------- Load -------------------
+bool offset_load_from_flash(uint16_t *offset_buf_out)
+{
+    if (!offset_buf_out) return false;
+
+    const uint32_t base = (uint32_t)RESOLVER_OFFSET_ADDR;
+
+    const volatile offset_hdr_t *hdr = (const volatile offset_hdr_t *)base;
+
+    if (hdr->magic != OFFSET_MAGIC) return false;
+    if (hdr->version != OFFSET_VERSION) return false;
+
+    const uint32_t expected_len = (uint32_t)(sizeof(uint16_t) * OFFSET_BUF_SIZE);
+    if (hdr->length != expected_len) return false;
+
+    const volatile uint8_t *payload =
+        (const volatile uint8_t *)(base + (uint32_t)sizeof(offset_hdr_t)); // +32
+
+    const uint32_t crc = crc32_calc((const void*)payload, (size_t)hdr->length);
+    if (crc != hdr->crc32) return false;
+
+    memcpy(offset_buf_out, (const void*)payload, (size_t)hdr->length);
+    return true;
+}
+
+
+bool offs_load_ret;
+bool offs_save_ret;
+//uint16_t offset_buf_out[OFFSET_BUF_SIZE];
+void handle_resolver_offset()
+{
+	if(save_offset_buf_flag)
+	{
+		invstatus.forced_state = INVERTER_DISABLE;
+		GD_Enable(&invstatus, &pwrlim, 1);
+		offs_save_ret = offset_save_to_flash((uint16_t*)offset_buf);
+		save_offset_buf_flag = 0;
+		NVIC_SystemReset();
+	}
+
+	if(load_offset_buf_flag)
+	{
+		offs_load_ret = offset_load_from_flash((uint16_t*)offset_buf);
+		load_offset_buf_flag = 0;
+	}
+}
+

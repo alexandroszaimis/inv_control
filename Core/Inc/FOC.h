@@ -14,15 +14,11 @@ extern uint8_t mode;
 
 extern Start start;
 
-extern uint32_t TIM1_Ticks;
-
-extern uint16_t TIM1_Psc;
-
 extern motor_parameters_t mot_par;
 
-extern ma_pow2_u16_t ma1;
-extern ma_pow2_u16_t ma2;
-extern ma_pow2_u16_t ma3;
+extern ma_pow2_u32_t ma1;
+extern ma_pow2_u32_t ma2;
+extern ma_pow2_u32_t ma3;
 
 extern CC_Output voltage_sat(ctrl_type_t *ctrl);
 
@@ -48,7 +44,7 @@ void adc_offset_calibration();
 
 Errors_t FOC_Run();
 
-Errors_t read_encoder(foc_type_t *foc);
+
 
 void fast_loop(ctrl_type_t *ctrl);
 

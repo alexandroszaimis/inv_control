@@ -8,7 +8,7 @@
 #ifndef INC_DTC_H_
 #define INC_DTC_H_
 
-#include "FOC.h"
+#include "read_sensor.h"
 
 typedef struct
 {
@@ -33,7 +33,7 @@ typedef struct
 	uint8_t arr_line;
 	uint16_t vector;
 	uint8_t prcntg;
-	uint8_t sw_table_out[3];
+	uint16_t sw_table_out[3];
 
 	float V_fb[3];
 
@@ -57,6 +57,11 @@ typedef struct
 
 	float V1_fb,V2_fb,V3_fb;
 	float Va_fb, Vb_fb;
+
+	float delta_t;
+	float fw_time;
+	float psi_min;
+	float fw_Ki;
 
 } dtc_type_t;
 
@@ -82,7 +87,7 @@ typedef struct
 
 extern dtc_type_t dtc;
 
-extern uint32_t fsw_ave;
+extern uint32_t dtc_fsw_actual[4];;
 
 extern double dpsi_a, dpsi_b;
 

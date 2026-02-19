@@ -34,6 +34,8 @@
 #define HALF_BYTES     (HALF_SAMPLES * sizeof(uint16_t))
 #define PKT_BYTES      (FRAME_HDR_SIZE + HALF_BYTES)
 
+extern interval_t intervals;
+
 extern UART_HandleTypeDef huart8;
 
 extern uint8_t mode;

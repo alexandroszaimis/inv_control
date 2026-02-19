@@ -9,6 +9,7 @@
 #define INC_TYPES_H_
 
 #include "stm32h7xx_hal.h"
+#include <arm_math.h>
 #include "HardCoreDEF.h"
 
 #define CLARKEF(s1, s2, s3, sa, sb)     \
@@ -59,7 +60,7 @@
 #define SET_CCR_VALUES(val1, val2, val3)                                  \
 ({                                                                        \
     Errors_t _ret;                                                        \
-    if ((val1) > TIM1_Ticks || (val2) > TIM1_Ticks || (val3) > TIM1_Ticks)\
+    if ((val1) > pwm_tim_handle->Instance->ARR || (val2) > pwm_tim_handle->Instance->ARR || (val3) > pwm_tim_handle->Instance->ARR)\
         _ret = PWM_OVERMODULATION;                                        \
     else {                                                                \
         TIM1->CCR1 = (val1);                                              \
@@ -92,6 +93,7 @@
 typedef enum {
 	FOC,
 	V_F,
+	RESOLVER_CALIBRATION,
 	DTC_LUT,
 	DTC_SVM
 }general_mode_t;
@@ -154,6 +156,8 @@ typedef struct {
 	double Lls;
 	double Llr;
 	double Lm;
+	double Ls;
+	double Lr;
 	double Z_base;
 	double beta;
 	double ksi;
@@ -462,9 +466,9 @@ typedef struct {
 typedef struct{
 
 	uint32_t tick;
-	uint16_t value1;
-	uint16_t value2;
-	uint16_t value3;
+	uint32_t value1;
+	uint32_t value2;
+	uint32_t value3;
 
 }InjectedADCval_t;
 
@@ -545,6 +549,7 @@ typedef struct {
 	float wr_est_prv;
 	int16_t motor_rpm_est;
 	float wr_control;
+	float w2max;
 
 } foc_type_t;
 
@@ -916,7 +921,8 @@ typedef struct{
 
 	uint32_t time,tick,max_time;
 	uint32_t time3, tick3;
-	uint32_t position_num, position_num_prev;
+	uint16_t position_num, position_num_prev;
+	uint16_t position_num_comp;
 	uint32_t data;
 	uint32_t data2;
 	uint32_t data_all;
@@ -962,9 +968,18 @@ typedef struct {
     uint32_t mask;       // N - 1
     uint32_t idx;        // circular index
     uint32_t sum;        // running sum (use uint64_t if you need >~ 4e9)
-    uint16_t *buf;       // ring buffer (samples assumed 0..65535)
+    uint32_t *buf;       // ring buffer (samples assumed 0..65535)
     uint32_t filled;
-} ma_pow2_u16_t;
+} ma_pow2_u32_t;
+
+typedef struct
+{
+	float cc_time;
+	float cc_ts;
+	float sp_time;
+	float sp_ts;
+
+}interval_t;
 
 extern settings_t settings;
 extern sett_control_t sett_control;

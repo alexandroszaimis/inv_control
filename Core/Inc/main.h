@@ -43,6 +43,7 @@ extern "C" {
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "flash_address.h"
+
 //#include "arm_math.h"
 /* USER CODE END Includes */
 
@@ -56,6 +57,12 @@ extern ADC_HandleTypeDef hadc2;
 extern ADC_HandleTypeDef hadc3;
 
 extern TIM_HandleTypeDef htim23;
+
+extern uint32_t ADC1_FS;
+
+extern TIM_HandleTypeDef *fast_loop_tim_handle;
+extern TIM_HandleTypeDef *pwm_tim_handle;
+
 /* USER CODE END ET */
 
 /* Exported constants --------------------------------------------------------*/

@@ -16,25 +16,25 @@
 #include <stdint.h>
 #include "stm32h7xx_hal.h"
 
-#define D 0
-#define Y 1
+#define DELTA 0
+#define WYE 1
 
 #define PMSM 0
 #define INDUCTION 1
 
-#define DEF_MOTOR_TYPE          INDUCTION
-#define DEF_SENSOR				inc_encoder
+#define DEF_MOTOR_TYPE          PMSM
+#define DEF_SENSOR				abs_encoder
 #define DEF_TIMING				0
 #define DEF_MODE     			FOC
 #define DEF_SENS_CONTROL        1
 #define DEF_ZERO_SEQ            MIN_MAX_INJECTION
-#define DEF_FS_TRQ				40				/*for SYNC sampling_type, fsw is fs_trq/2, for ASYNC it is defined in dtc init*/
-#define DEF_FSW					20
-#define DEF_FS_SPD			    5
+#define DEF_FS_TRQ				16				/*for SYNC sampling_type, fsw is fs_trq/2, for ASYNC it is defined in dtc init*/
+#define DEF_FSW					8
+#define DEF_FS_SPD			    4
 
-#define DEF_MOT_CONNECTION		D				/*sqrt(3), to transform Iline to Iph*/
+#define DEF_MOT_CONNECTION		DELTA				/*sqrt(3), to transform Iline to Iph*/
 
-#define DEF_I_MAX_PH       				6			/*Apeak, PHASE maximum requested current*/
+#define DEF_I_MAX_PH       				20			/*Apeak, PHASE maximum requested current*/
 #define DEF_I_NOM_PH					DEF_I_MAX_PH    /*Apeak, PHASE continuous current according to amk datasheet at nominal rpm*/
 #define DEF_I_O_PH						DEF_I_MAX_PH    /*Apeak, PHASE continus current threshold at standstill*/
 #define DEF_OVERLOAD_INTERVAL			1.24			/*s, maximum time for I_base, used for I2t protection*/
@@ -47,23 +47,23 @@
 #define DEF_IGBT_TEMP_MAX_THRESHOLD     80.0f       	/*Degrees Celcius, maximum IGBT temperature, at which the inverter_error_handler wil be called*/
 
 /* ------------ Motor Parameters ------------ */
-#define DEF_V_BASE						230.0*M_SQRT2
-#define DEF_I_BASE						3.6*M_SQRT2
-#define DEF_NO_LOAD_RPM					1500
-#define DEF_NOM_RPM						1500
-#define DEF_MAX_RPM						2000
-#define DEF_MIN_RPM						-2000
-#define DEF_Rs							4.3
+#define DEF_V_BASE						600
+#define DEF_I_BASE						41
+#define DEF_NO_LOAD_RPM					18600
+#define DEF_NOM_RPM						12000
+#define DEF_MAX_RPM						20000
+#define DEF_MIN_RPM						-20000
+#define DEF_Rs							0.2
 #define DEF_Rr 							2.3
 #define DEF_Lls							0.0208
 #define DEF_Llr							0.0208
 #define DEF_Lm							0.3354
 #define DEF_Lsig						DEF_Lls+DEF_Llr
-#define DEF_PSI_NOM						0.89
+#define DEF_PSI_NOM						0.047
 #define DEF_PSI_MIN						DEF_PSI_NOM/5.0
-#define DEF_J							100e-3
+#define DEF_J							2.74e-4
 #define DEF_B							0
-#define DEF_NP							2
+#define DEF_NP							5
 
 #define DEF_LD							500e-6;
 #define DEF_LQ							500e-6;
@@ -72,14 +72,14 @@
 /* ------------ Controller Parameters ------------ */
 /*Control Parameters*/
 #define DEF_MAX_TRQ_NUM 				21000			/*numerical, maximum torque value form VCU*/
-#define DEF_CC_TRISE					2e-3			/*s, current controller rise time. Also responsible for speed controller and fw controller rise time*/
-#define DEF_SPDC_TRISE					100e-3			/*s, speed controller rise time. At least 10 times higher than current controller's rise time*/
+#define DEF_CC_TRISE					1e-3			/*s, current controller rise time. Also responsible for speed controller and fw controller rise time*/
+#define DEF_SPDC_TRISE					20e-3			/*s, speed controller rise time. At least 10 times higher than current controller's rise time*/
 #define DEF_MCM_TRISE					60e-3
 #define DEF_SCVM_TRISE					60e-3
 #define DEF_FW_TRISE					10*DEF_CC_TRISE
 #define DEF_FOC_LAMDA					1.5
-#define DEF_CURRENT_RAMP_TIME			100.0f 			/*ms, time for the ramp to reach the input when in CURRENT CONTROL MODE*/
-#define DEF_VELOCITY_RAMP_TIME			100.0f			/*ms, time for the ramp to reach the input when in SPEED CONTROL MODE*/
+#define DEF_CURRENT_RAMP_TIME			1.0f 			/*ms, time for the ramp to reach the input when in CURRENT CONTROL MODE*/
+#define DEF_VELOCITY_RAMP_TIME			10.0f			/*ms, time for the ramp to reach the input when in SPEED CONTROL MODE*/
 #define DEF_SPEED_REF_OFFSET			50				/*rpm, offset of speed limiter reference*/
 #define DEF_LOW_RPM_THRESHOLD       	3000			/*rpm, threshold below which inverter (re)enable is possible       *
  	 	 	 	 	 	 	 	 	 	 	 	 	     * enabling at high rpm results in current spike, till the current *
@@ -95,9 +95,9 @@
 #define DEF_VOLTAGE_FALL_TIME			0.01				/*s, time to drop from maximum voltage*/
 
 /*Safety Parameters*/
-#define DEF_OCD_THRESHOLD				25.0			/*Apeak, LINE current threshold for software overcurrent detection*/
-#define DEF_OVERVOLTAGE_THRESHOLD   	100.0			/*Vdc, maximum allowed voltage before triggering critical error*/
-#define DEF_UNDERVOLTAGE_THRESHOLD		-5.0			/*Vdc, minimum allowed voltage before triggering non-critical error*/
+#define DEF_OCD_THRESHOLD				50.0			/*Apeak, LINE current threshold for software overcurrent detection*/
+#define DEF_OVERVOLTAGE_THRESHOLD   	200.0			/*Vdc, maximum allowed voltage before triggering critical error*/
+#define DEF_UNDERVOLTAGE_THRESHOLD		50.0			/*Vdc, minimum allowed voltage before triggering non-critical error*/
 #define DEF_WARNING_INTERVAL	    	5000			/*ms, max time before force disabling during a warning*/
 #define DEF_ERROR_RESET_INTERVAL		5000			/*ms, time the system needs to be without any errors, in order to reset any latched errors*/
 #define DEF_STARTUP_TIME				1000			/*ms, forced disabled time*/
@@ -131,10 +131,7 @@
 
 /* ------------ Timer Parameters ------------ */
 #define TIM_CLK		    			275000000
-#define TIM1_PSC	    			1
-#define TIM2_PSC					10
 #define TIM3_PSC					2750
-#define TIM4_PSC					1
 #define TIM8_PSC					2750
 #define CLK_CYCLES()				DWT->CYCCNT
 #define TIME_US()					TIM24->CNT
@@ -142,23 +139,22 @@
 /* ------------ Timer Parameters ------------ */
 
 /* ------------ ADC Parameters ------------ */
-#define SMPL_FRQ_ADC1				800000	 			/*Hz, sampling frequency of adc1*/
-#define SMPL_FRQ_ADC2				100				/*Hz, sampling frequency of adc2*/
+//#define SMPL_FRQ_ADC1				200000	 			/*Hz, sampling frequency of adc1*/
+#define SMPL_FRQ_ADC2				1000				/*Hz, sampling frequency of adc2*/
 #define SMPL_FRQ_ADC3				100				/*Hz, sampling frequency of adc3*/
-#define ADC1_FS						65535.0				/*ADC1 full scale-resolution*/
 #define ADC2_FS						65535.0
 #define ADC3_FS						65535.0
 #define ADC_BUF_LEN2 				3					/*ADC2 Number of regular channels*/
 #define ADC_BUF_LEN3 				9					/*ADC3 Number of regular channels*/
 #define ADC2_SAMPLE_TIME			1000/SMPL_FRQ_ADC2	/*ms, adc sample time for various measurements*/
 #define ADC3_SAMPLE_TIME			1000/SMPL_FRQ_ADC3	/*ms, adc sample time for various measurements*/
-#define SAMPLE_NUM					16384
+#define SAMPLE_NUM					1024
 /* ------------ ADC Parameters ------------ */
 
 /* ------------ Moving Average Parameters ------------ */
-#define DQ_ARRAY_SIZE 				100
+#define DQ_ARRAY_SIZE 				10
 #define SUPPLY_ARRAY_SIZE			50
-#define VDC_ARRAY_SIZE				50
+#define VDC_ARRAY_SIZE				10
 #define HZ_ARRAY_SIZE 				40
 #define IGBT_TEMP_ARRAY_SIZE    	40
 #define MOTOR_TEMP_ARRAY_SIZE   	50
@@ -170,6 +166,7 @@
 #define ENCODER_ERROR_TRIGGER		5				/*Errors from the evaluate data before entering error_handler*/
 #define ENDAT_DATALENGTH			18				/*Number of bits of data*/
 #define ENDAT_VERSION				0				/*0 for ENDAT 2.1*/
+#define OFFSET_BUF_SIZE 			(ENCODER_MAX_VALUE/8)
 /*-------------Encoder Parameters----------------------*/
 #define POSITIVE_RPM_ERROR_THRESHOLD 2000			/*rpm, Above the max set velocity + threshold -> VELOCITY EXCEEDS MAXIMUM error*/
 #define NEGATIVE_RPM_ERROR_THRESHOLD 1000			/*rpm, Below the min set velocity + threshold -> VELOCITY EXCEEDS MAXIMUM error*/

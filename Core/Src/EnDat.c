@@ -97,6 +97,9 @@ static void ENDAT_CloseTransfer(SPI_HandleTypeDef *hspi)
   hspi->RxXferCount = (uint16_t)0UL;
 }
 
+//#if defined(__GNUC__)
+//__attribute__((optimize("O0")))
+//#endif
 HAL_StatusTypeDef ENDAT_Transmit(SPI_HandleTypeDef *hspi, const uint8_t *pData, uint16_t Size, uint32_t Timeout)
 {
 #if defined (__GNUC__)
@@ -293,8 +296,8 @@ HAL_StatusTypeDef ENDAT_Transmit(SPI_HandleTypeDef *hspi, const uint8_t *pData, 
       }
     }
   }
-  TIM15->CNT = 70;
-  TIM15->CCR1 = 70;
+  TIM15->CNT = endat.TIM15_Ticks/2;
+  TIM15->CCR1 = endat.TIM15_Ticks/2;
   /* Wait for Tx (and CRC) data to be sent */
   if (ENDAT_WaitOnFlagUntilTimeout(hspi, SPI_FLAG_EOT, RESET, Timeout, tickstart) != HAL_OK)
   {
@@ -323,14 +326,15 @@ HAL_StatusTypeDef ENDAT_Transmit(SPI_HandleTypeDef *hspi, const uint8_t *pData, 
 EnDat_Status_t EnDat_Init(EnDat *endat, SPI_HandleTypeDef *SPI_Handle){
 
 	endat->SPI_Handle = SPI_Handle;
-	endat->TIM15_Ticks = 140;
+	endat->TIM15_Ticks = 70;
 	endat->TxData[0] = (uint8_t)0b11100000;
 	endat->n = 1;
-	endat->Ts = foc_out.Ts;
+	*(endat->Ts) = *(foc_out.Ts);
+//	*(endat->Ts) = 2.0 * *(foc_out.Ts);
 	endat->tau = 0.5e-3;
 	return ENDAT_OK;
 }
-
+uint32_t vara;
 EnDat_Status_t EnDat_Read(EnDat *endat){
 
 	endat->tick3 = CLK_CYCLES();
@@ -353,11 +357,14 @@ EnDat_Status_t EnDat_Read(EnDat *endat){
 	}
 	timecrc = TIME_US() - tickcrc;
 
-	endat->position_num = (endat->data >> 2) & 0x3ffff;
+	endat->position_num = ((-(((endat->data >> 2) & 0x3ffff) >> 3))-32768)%32768; // >> 2 to make it 16 bit
+
+
+	endat->position_num_comp = ((endat->position_num + offset_buf[endat->position_num]))%32768;
 
 	endat->prev_position = endat->position;
 
-	endat->position = (float)endat->position_num * 2*M_PI/ENCODER_MAX_VALUE;
+	endat->position = (float)endat->position_num_comp * 2*M_PI/(ENCODER_MAX_VALUE/8);
 
 	endat->velocity_previous = endat->velocity;
 
@@ -424,11 +431,13 @@ EnDat_Status_t Endat_TransmitReceive(EnDat *endat){
 		return ENDAT_TX_ERROR;
 	}
 
-	endat->rx_status = HAL_SPI_Receive_IT(endat->SPI_Handle, endat->RxData, sizeof(endat->RxData));
+	endat->rx_status = HAL_SPI_Receive(endat->SPI_Handle, endat->RxData, sizeof(endat->RxData), 2);
+	//endat->rx_status = HAL_SPI_Receive_IT(endat->SPI_Handle, endat->RxData, sizeof(endat->RxData));
 	if(endat->rx_status != HAL_OK){
 		enrxcnt++;
 		return ENDAT_RX_ERROR;
 	}
+	TIM15->CCR1 = endat->TIM15_Ticks - 1;
 
 	endat->time = CLK_CYCLES() - endat->tick;
 
@@ -541,7 +550,10 @@ unsigned int MakeCrcPos(
     return crc;
 }
 
-void HAL_SPI_RxCpltCallback(SPI_HandleTypeDef * hspi)
-{
-	TIM15->CCR1 = endat.TIM15_Ticks - 1;
-}
+uint16_t end_rx;
+
+//void HAL_SPI_RxCpltCallback(SPI_HandleTypeDef * hspi)
+//{
+//	TIM15->CCR1 = endat.TIM15_Ticks - 1;
+//	end_rx++;
+//}

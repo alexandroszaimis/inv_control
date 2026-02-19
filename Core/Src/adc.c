@@ -23,6 +23,8 @@
 /* USER CODE BEGIN 0 */
 uint16_t adc_buf2[ADC_BUF_LEN2] __attribute__((aligned(32), section(".adc_dma_sec_1")));
 uint16_t adc_buf3[ADC_BUF_LEN3] __attribute__((aligned(32), section(".adc_dma_sec_2")));
+
+uint32_t ADC1_FS;
 /* USER CODE END 0 */
 
 ADC_HandleTypeDef hadc1;
@@ -52,7 +54,7 @@ void MX_ADC1_Init(void)
   */
   hadc1.Instance = ADC1;
   hadc1.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV2;
-  hadc1.Init.Resolution = ADC_RESOLUTION_16B;
+  hadc1.Init.Resolution = ADC_RESOLUTION_10B;
   hadc1.Init.ScanConvMode = ADC_SCAN_ENABLE;
   hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
   hadc1.Init.LowPowerAutoWait = DISABLE;
@@ -96,7 +98,9 @@ void MX_ADC1_Init(void)
   sConfigInjected.QueueInjectedContext = DISABLE;
   sConfigInjected.ExternalTrigInjecConv = ADC_EXTERNALTRIGINJEC_T4_TRGO;
   sConfigInjected.ExternalTrigInjecConvEdge = ADC_EXTERNALTRIGINJECCONV_EDGE_RISING;
-  sConfigInjected.InjecOversamplingMode = DISABLE;
+  sConfigInjected.InjecOversamplingMode = ENABLE;
+  sConfigInjected.InjecOversampling.Ratio = 8;
+  sConfigInjected.InjecOversampling.RightBitShift = ADC_RIGHTBITSHIFT_NONE;
   if (HAL_ADCEx_InjectedConfigChannel(&hadc1, &sConfigInjected) != HAL_OK)
   {
     Error_Handler();
@@ -120,47 +124,107 @@ void MX_ADC1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN ADC1_Init 2 */
+
+  if(settings.sampling_timing == SYNC) sConfigInjected.ExternalTrigInjecConv = ADC_EXTERNALTRIGINJEC_T1_TRGO;
+
+
+  if (HAL_ADC_DeInit(&hadc1) != HAL_OK)
+  {
+	  Error_Handler();
+  }
+
   if(settings.Fs_trq <= 60)
   {
-	  sConfigInjected.InjectedChannel = ADC_CHANNEL_2;
-	  sConfigInjected.InjectedRank = ADC_INJECTED_RANK_1;
-	  sConfigInjected.InjectedSamplingTime = ADC_SAMPLETIME_32CYCLES_5;
-	  sConfigInjected.InjectedSingleDiff = ADC_DIFFERENTIAL_ENDED;
-	  sConfigInjected.InjectedOffsetNumber = ADC_OFFSET_NONE;
-	  sConfigInjected.InjectedOffset = 0;
-	  sConfigInjected.InjectedOffsetSignedSaturation = DISABLE;
-	  sConfigInjected.InjectedNbrOfConversion = 3;
-	  sConfigInjected.InjectedDiscontinuousConvMode = DISABLE;
-	  sConfigInjected.AutoInjectedConv = DISABLE;
-	  sConfigInjected.QueueInjectedContext = DISABLE;
-	  sConfigInjected.ExternalTrigInjecConv = ADC_EXTERNALTRIGINJEC_T4_TRGO;
-	  sConfigInjected.ExternalTrigInjecConvEdge = ADC_EXTERNALTRIGINJECCONV_EDGE_RISING;
-	  sConfigInjected.InjecOversamplingMode = ENABLE;
-	  sConfigInjected.InjecOversampling.Ratio = 4;
-	  sConfigInjected.InjecOversampling.RightBitShift = ADC_RIGHTBITSHIFT_2;
-	  if (HAL_ADCEx_InjectedConfigChannel(&hadc1, &sConfigInjected) != HAL_OK)
-	  {
-		  Error_Handler();
-	  }
-
-	  /** Configure Injected Channel
-	   */
-	  sConfigInjected.InjectedChannel = ADC_CHANNEL_4;
-	  sConfigInjected.InjectedRank = ADC_INJECTED_RANK_2;
-	  if (HAL_ADCEx_InjectedConfigChannel(&hadc1, &sConfigInjected) != HAL_OK)
-	  {
-		  Error_Handler();
-	  }
-
-	  /** Configure Injected Channel
-	   */
-	  sConfigInjected.InjectedChannel = ADC_CHANNEL_3;
-	  sConfigInjected.InjectedRank = ADC_INJECTED_RANK_3;
-	  if (HAL_ADCEx_InjectedConfigChannel(&hadc1, &sConfigInjected) != HAL_OK)
-	  {
-		  Error_Handler();
-	  }
+	  hadc1.Init.Resolution = ADC_RESOLUTION_16B;
+	  sConfigInjected.InjecOversampling.Ratio = 8;
   }
+  else
+  {
+	  hadc1.Init.Resolution = ADC_RESOLUTION_10B;
+	  sConfigInjected.InjecOversampling.Ratio = 16;
+  }
+
+  if(settings.sampling_timing == SYNC)
+  {
+	  sConfigInjected.ExternalTrigInjecConv = ADC_EXTERNALTRIGINJEC_T1_TRGO;
+  }
+  else
+  {
+	  sConfigInjected.ExternalTrigInjecConv = ADC_EXTERNALTRIGINJEC_T4_TRGO;
+  }
+
+  hadc1.Instance = ADC1;
+  hadc1.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV2;
+  hadc1.Init.ScanConvMode = ADC_SCAN_ENABLE;
+  hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+  hadc1.Init.LowPowerAutoWait = DISABLE;
+  hadc1.Init.ContinuousConvMode = DISABLE;
+  hadc1.Init.NbrOfConversion = 1;
+  hadc1.Init.DiscontinuousConvMode = DISABLE;
+  hadc1.Init.ConversionDataManagement = ADC_CONVERSIONDATA_DR;
+  hadc1.Init.Overrun = ADC_OVR_DATA_PRESERVED;
+  hadc1.Init.LeftBitShift = ADC_LEFTBITSHIFT_NONE;
+  hadc1.Init.OversamplingMode = DISABLE;
+  hadc1.Init.Oversampling.Ratio = 1;
+  if (HAL_ADC_Init(&hadc1) != HAL_OK)
+  {
+	  Error_Handler();
+  }
+
+  /** Configure the ADC multi-mode
+   */
+  multimode.Mode = ADC_MODE_INDEPENDENT;
+  if (HAL_ADCEx_MultiModeConfigChannel(&hadc1, &multimode) != HAL_OK)
+  {
+	  Error_Handler();
+  }
+
+  /** Disable Injected Queue
+   */
+  HAL_ADCEx_DisableInjectedQueue(&hadc1);
+
+  sConfigInjected.InjectedChannel = ADC_CHANNEL_2;
+  sConfigInjected.InjectedRank = ADC_INJECTED_RANK_1;
+  sConfigInjected.InjectedSamplingTime = ADC_SAMPLETIME_2CYCLES_5;
+  sConfigInjected.InjectedSingleDiff = ADC_DIFFERENTIAL_ENDED;
+  sConfigInjected.InjectedOffsetNumber = ADC_OFFSET_NONE;
+  sConfigInjected.InjectedOffset = 0;
+  sConfigInjected.InjectedOffsetSignedSaturation = DISABLE;
+  sConfigInjected.InjectedNbrOfConversion = 3;
+  sConfigInjected.InjectedDiscontinuousConvMode = DISABLE;
+  sConfigInjected.AutoInjectedConv = DISABLE;
+  sConfigInjected.QueueInjectedContext = DISABLE;
+  sConfigInjected.ExternalTrigInjecConvEdge = ADC_EXTERNALTRIGINJECCONV_EDGE_RISING;
+  sConfigInjected.InjecOversamplingMode = ENABLE;
+  sConfigInjected.InjecOversampling.RightBitShift = ADC_RIGHTBITSHIFT_NONE;
+  if (HAL_ADCEx_InjectedConfigChannel(&hadc1, &sConfigInjected) != HAL_OK)
+  {
+	  Error_Handler();
+  }
+
+  /** Configure Injected Channel
+   */
+  sConfigInjected.InjectedChannel = ADC_CHANNEL_4;
+  sConfigInjected.InjectedRank = ADC_INJECTED_RANK_2;
+  if (HAL_ADCEx_InjectedConfigChannel(&hadc1, &sConfigInjected) != HAL_OK)
+  {
+	  Error_Handler();
+  }
+
+  /** Configure Injected Channel
+   */
+  sConfigInjected.InjectedChannel = ADC_CHANNEL_3;
+  sConfigInjected.InjectedRank = ADC_INJECTED_RANK_3;
+  if (HAL_ADCEx_InjectedConfigChannel(&hadc1, &sConfigInjected) != HAL_OK)
+  {
+	  Error_Handler();
+  }
+
+  if(hadc1.Init.Resolution == ADC_RESOLUTION_16B) ADC1_FS = 65535*sConfigInjected.InjecOversampling.Ratio;
+
+  else if (hadc1.Init.Resolution == ADC_RESOLUTION_12B)  ADC1_FS = 4095*sConfigInjected.InjecOversampling.Ratio;
+
+  else if (hadc1.Init.Resolution == ADC_RESOLUTION_10B)  ADC1_FS = 1023*sConfigInjected.InjecOversampling.Ratio;
   /* USER CODE END ADC1_Init 2 */
 
 }

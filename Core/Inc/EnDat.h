@@ -26,6 +26,8 @@ typedef enum
 
 }EnDat_Status_t;
 
+extern void cl_delay(uint32_t del);
+
 EnDat_Status_t EnDat_Init(EnDat *endat, SPI_HandleTypeDef *SPI_Handle);
 
 EnDat_Status_t EnDat_Read(EnDat *endat);

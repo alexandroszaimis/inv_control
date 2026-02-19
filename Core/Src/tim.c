@@ -21,14 +21,14 @@
 #include "tim.h"
 
 /* USER CODE BEGIN 0 */
-uint32_t TIM1_Ticks;
-uint16_t TIM1_Psc = TIM1_PSC;
+
 /* USER CODE END 0 */
 
 TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
 TIM_HandleTypeDef htim4;
+TIM_HandleTypeDef htim5;
 TIM_HandleTypeDef htim6;
 TIM_HandleTypeDef htim8;
 TIM_HandleTypeDef htim13;
@@ -58,7 +58,7 @@ void MX_TIM1_Init(void)
   htim1.Init.Period = 65535;
   htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim1.Init.RepetitionCounter = 0;
-  htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
   if (HAL_TIM_Base_Init(&htim1) != HAL_OK)
   {
     Error_Handler();
@@ -72,7 +72,7 @@ void MX_TIM1_Init(void)
   {
     Error_Handler();
   }
-  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_UPDATE;
   sMasterConfig.MasterOutputTrigger2 = TIM_TRGO2_RESET;
   sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
   if (HAL_TIMEx_MasterConfigSynchronization(&htim1, &sMasterConfig) != HAL_OK)
@@ -218,7 +218,7 @@ void MX_TIM4_Init(void)
   htim4.Init.CounterMode = TIM_COUNTERMODE_UP;
   htim4.Init.Period = 65535;
   htim4.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
-  htim4.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  htim4.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
   if (HAL_TIM_Base_Init(&htim4) != HAL_OK)
   {
     Error_Handler();
@@ -239,6 +239,46 @@ void MX_TIM4_Init(void)
   /* USER CODE END TIM4_Init 2 */
 
 }
+/* TIM5 init function */
+void MX_TIM5_Init(void)
+{
+
+  /* USER CODE BEGIN TIM5_Init 0 */
+
+  /* USER CODE END TIM5_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM5_Init 1 */
+
+  /* USER CODE END TIM5_Init 1 */
+  htim5.Instance = TIM5;
+  htim5.Init.Prescaler = 0;
+  htim5.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim5.Init.Period = 4294967295;
+  htim5.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim5.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim5) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim5, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim5, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM5_Init 2 */
+
+  /* USER CODE END TIM5_Init 2 */
+
+}
 /* TIM6 init function */
 void MX_TIM6_Init(void)
 {
@@ -253,9 +293,9 @@ void MX_TIM6_Init(void)
 
   /* USER CODE END TIM6_Init 1 */
   htim6.Instance = TIM6;
-  htim6.Init.Prescaler = 2750-1;
+  htim6.Init.Prescaler = 10-1;
   htim6.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim6.Init.Period = 2000-1;
+  htim6.Init.Period = 27500-1;
   htim6.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   if (HAL_TIM_Base_Init(&htim6) != HAL_OK)
   {
@@ -541,6 +581,21 @@ void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* tim_baseHandle)
 
   /* USER CODE END TIM4_MspInit 1 */
   }
+  else if(tim_baseHandle->Instance==TIM5)
+  {
+  /* USER CODE BEGIN TIM5_MspInit 0 */
+
+  /* USER CODE END TIM5_MspInit 0 */
+    /* TIM5 clock enable */
+    __HAL_RCC_TIM5_CLK_ENABLE();
+
+    /* TIM5 interrupt Init */
+    HAL_NVIC_SetPriority(TIM5_IRQn, 0, 0);
+    HAL_NVIC_EnableIRQ(TIM5_IRQn);
+  /* USER CODE BEGIN TIM5_MspInit 1 */
+
+  /* USER CODE END TIM5_MspInit 1 */
+  }
   else if(tim_baseHandle->Instance==TIM6)
   {
   /* USER CODE BEGIN TIM6_MspInit 0 */
@@ -743,6 +798,20 @@ void HAL_TIM_Base_MspDeInit(TIM_HandleTypeDef* tim_baseHandle)
 
   /* USER CODE END TIM4_MspDeInit 1 */
   }
+  else if(tim_baseHandle->Instance==TIM5)
+  {
+  /* USER CODE BEGIN TIM5_MspDeInit 0 */
+
+  /* USER CODE END TIM5_MspDeInit 0 */
+    /* Peripheral clock disable */
+    __HAL_RCC_TIM5_CLK_DISABLE();
+
+    /* TIM5 interrupt Deinit */
+    HAL_NVIC_DisableIRQ(TIM5_IRQn);
+  /* USER CODE BEGIN TIM5_MspDeInit 1 */
+
+  /* USER CODE END TIM5_MspDeInit 1 */
+  }
   else if(tim_baseHandle->Instance==TIM6)
   {
   /* USER CODE BEGIN TIM6_MspDeInit 0 */
@@ -843,13 +912,9 @@ volatile uint32_t tim_while,tim_prev;
 
 int8_t while1_executed_flag;
 
-uint16_t TIM4_Ticks;
-
 uint16_t TIM3_Ticks;
 
 uint16_t TIM8_Ticks;
-
-uint16_t TIM2_Ticks;
 
 uint8_t flag;
 
@@ -857,7 +922,8 @@ uint32_t int_time, int_tick;
 
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
-	if (htim == &htim1)
+
+	if (htim == fast_loop_tim_handle)
 	{
 		int_tick = CLK_CYCLES();
 
@@ -890,6 +956,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 	}
 }
 
+#define adc1_fr 800
 HAL_StatusTypeDef Timers_Init(){
 
 	/*Produces Endat clock*/
@@ -903,15 +970,35 @@ HAL_StatusTypeDef Timers_Init(){
 		return HAL_ERROR;
 	}
 
-	/*Calculate and set PWM Timer's ARR for desired switching frequency*/
-	TIM1_Ticks = TIM_CLK/(DEF_FS_TRQ*1000*TIM1_PSC);
-	TIM1->PSC = TIM1_PSC - 1;
-	TIM1->ARR = TIM1_Ticks;
-
-	/*Switching frequency-PWM_Timer*/
-	if(HAL_TIM_Base_Start_IT(&htim1) != HAL_OK){
-		return HAL_ERROR;
-	}
+//	/*Calculate and set PWM Timer's ARR for desired switching frequency*/
+//	TIM1_Ticks = TIM_CLK/(adc1_fr*1000*TIM1_PSC);
+//	TIM4->PSC = TIM1_PSC - 1;
+//	TIM4->ARR = TIM1_Ticks;
+//
+//	/*Switching frequency-PWM_Timer*/
+//	if(HAL_TIM_Base_Start_IT(&htim4) != HAL_OK){
+//		return HAL_ERROR;
+//	}
+//
+//	/*Calculate and set PWM Timer's ARR for desired switching frequency*/
+//	TIM1_Ticks = TIM_CLK/(DEF_FSW*1000*TIM1_PSC);
+//	TIM5->PSC = TIM1_PSC - 1;
+//	TIM5->ARR = TIM1_Ticks;
+//
+//	/*Switching frequency-PWM_Timer*/
+//	if(HAL_TIM_Base_Start_IT(&htim5) != HAL_OK){
+//		return HAL_ERROR;
+//	}
+//
+//	/*Calculate and set PWM Timer's ARR for desired switching frequency*/
+//	TIM1_Ticks = TIM_CLK/(DEF_FS_TRQ*1000*TIM1_PSC);
+//	TIM1->PSC = TIM1_PSC - 1;
+//	TIM1->ARR = TIM1_Ticks;
+//
+//	/*Switching frequency-PWM_Timer*/
+//	if(HAL_TIM_Base_Start(&htim1) != HAL_OK){
+//		return HAL_ERROR;
+//	}
 
 	if(HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1) != HAL_OK){
 		return HAL_ERROR;
@@ -934,21 +1021,13 @@ HAL_StatusTypeDef Timers_Init(){
 		return HAL_ERROR;
 	}
 
-	TIM4_Ticks = TIM_CLK /(TIM4_PSC * SMPL_FRQ_ADC1);
-	__HAL_TIM_SET_PRESCALER(&htim4,(TIM4_PSC - 1));
-	__HAL_TIM_SET_AUTORELOAD(&htim4, (TIM4_Ticks - 1));
-	/*Triggers current adc conversion, slave to PWM Timer*/
-	if(HAL_TIM_Base_Start(&htim4) != HAL_OK){
-		return HAL_ERROR;
-	}
-
-	TIM2->PSC = TIM2_PSC - 1;
-	TIM2_Ticks = TIM_CLK/(DEF_FS_SPD*1000*TIM2_PSC);
-	TIM2->ARR = TIM2_Ticks - 1;
-	/*Speed control loop Timer*/
-	if(HAL_TIM_Base_Start_IT(&htim2) != HAL_OK){
-		return HAL_ERROR;
-	}
+//	TIM2->PSC = TIM2_PSC - 1;
+//	TIM2_Ticks = TIM_CLK/(DEF_FS_SPD*1000*TIM2_PSC);
+//	TIM2->ARR = TIM2_Ticks - 1;
+//	/*Speed control loop Timer*/
+//	if(HAL_TIM_Base_Start_IT(&htim2) != HAL_OK){
+//		return HAL_ERROR;
+//	}
 
 	/*PI Controller Input Ramp Timer*/
 	if(HAL_TIM_Base_Start(&htim13) != HAL_OK){
@@ -988,9 +1067,6 @@ HAL_StatusTypeDef Timers_DeInit()
 		return HAL_ERROR;
 	}
 	if(HAL_TIM_Base_Stop_IT(&htim1) != HAL_OK){
-		return HAL_ERROR;
-	}
-	if(HAL_TIM_Base_Stop(&htim4) != HAL_OK){
 		return HAL_ERROR;
 	}
 	if(HAL_TIM_Base_Stop_IT(&htim2) != HAL_OK){

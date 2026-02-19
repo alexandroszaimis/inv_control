@@ -100,7 +100,7 @@ void EnterErrorState()
 		ResetCANmsg();
 		/*Turn on continuously the mcu error led*/
 		HAL_GPIO_WritePin(GPIOD, MCU_OK_IND_Pin, GPIO_PIN_SET);
-		if(error_handler.latched_error == ERROR_RESET){
+		if(error_handler.latched_error == ERROR_RESET || error_handler.latched_error == WARNING_EXISTING){
 			error_handler.critical_error_flag = 1;
 			error_handler.latched_error = CRITICAL_ERROR_EXISTING;
 			control_mode_actual = FAULT_MODE;

@@ -5,26 +5,27 @@
 
 #include "FOC.h"
 
+uint8_t load_offset_buf_flag = 0;
+uint8_t save_offset_buf_flag = 0;
+
 Start start;
 
-float ph_advancing_coeff_out = 2.5;
+float ph_advancing_coeff_out = 1.5;
 
 uint32_t dtin;
 
 double *Vref;
 
-uint8_t encoder_sample_flag;
-
 Moving_avg Id_averagert;
 Moving_avg Iq_averagert;
 
-ma_pow2_u16_t ma1;
-ma_pow2_u16_t ma2;
-ma_pow2_u16_t ma3;
+ma_pow2_u32_t ma1;
+ma_pow2_u32_t ma2;
+ma_pow2_u32_t ma3;
 
-uint16_t mov_buf1[SAMPLE_NUM];
-uint16_t mov_buf2[SAMPLE_NUM];
-uint16_t mov_buf3[SAMPLE_NUM];
+uint32_t mov_buf1[SAMPLE_NUM];
+uint32_t mov_buf2[SAMPLE_NUM];
+uint32_t mov_buf3[SAMPLE_NUM];
 
 void cl_delay(uint32_t del)
 {
@@ -35,10 +36,10 @@ void cl_delay(uint32_t del)
 }
 
 // Initialize with an externally provided buffer of length N (N must be power of two)
-static inline void ma_pow2_init(ma_pow2_u16_t *ma, uint16_t *buffer, uint32_t N);
+static inline void ma_pow2_init(ma_pow2_u32_t *ma, uint32_t *buffer, uint32_t N);
 
 // Push one new sample; returns the current average
-static inline uint16_t ma_pow2_push(ma_pow2_u16_t *ma, uint16_t x);
+static inline uint32_t ma_pow2_push(ma_pow2_u32_t *ma, uint32_t x);
 
 void Inverter_FOC_Init(foc_type_t *foc)
 {
@@ -67,9 +68,6 @@ void Inverter_FOC_Init(foc_type_t *foc)
 	foc->V1 = 0;
 	foc->V2 = 0;
 	foc->V3 = 0;
-	foc->V1_out = TIM1_Ticks/2;
-	foc->V2_out = TIM1_Ticks/2;
-	foc->V3_out = TIM1_Ticks/2;
 	foc->Vout[0] = 0;
 	foc->Vout[1] = 0;
 
@@ -83,24 +81,22 @@ void Inverter_FOC_Init(foc_type_t *foc)
 
 	for(uint16_t i=0; i<SAMPLE_NUM; i++)
 	{
-		adc_offset1 = ma_pow2_push(&ma1, ADC1_FS/2.0) - (uint16_t)ADC1_FS/2;
-		adc_offset2 = ma_pow2_push(&ma2, ADC1_FS/2.0) - (uint16_t)ADC1_FS/2;
-		adc_offset3 = ma_pow2_push(&ma3, ADC1_FS/2.0) - (uint16_t)ADC1_FS/2;
+		adc_offset1 = ma_pow2_push(&ma1, ADC1_FS/2.0) - ADC1_FS/2.0;
+		adc_offset2 = ma_pow2_push(&ma2, ADC1_FS/2.0) - ADC1_FS/2.0;
+		adc_offset3 = ma_pow2_push(&ma3, ADC1_FS/2.0) - ADC1_FS/2.0;
 	}
 	ma1.filled = 0;
 	ma2.filled = 0;
 	ma3.filled = 0;
+
+	load_offset_buf_flag = 1;
 }
+
+
 
 Errors_t FOC_Run()
 {
 	Errors_t status = 0;
-
-	/* Update TIM1 for 3rdHSPWM, output CCR values for PWM duty cycle*/
-	status = SET_CCR_VALUES(foc_out.V1_out, foc_out.V2_out, foc_out.V3_out);
-	if(status != INVERTER_OK){
-		return status;
-	}
 
 	/*Transform Current Sense from abc to dq for the controller*/
 	status = FOC_Clarke_Park_transform(&foc_out);
@@ -120,50 +116,21 @@ Errors_t FOC_Run()
 		return status;
 	}
 
+	/* Update TIM1 for 3rdHSPWM, output CCR values for PWM duty cycle*/
+	status = SET_CCR_VALUES(foc_out.V1_out, foc_out.V2_out, foc_out.V3_out);
+	if(status != INVERTER_OK){
+		return status;
+	}
+
 	return status;
 }
 
-Errors_t read_encoder(foc_type_t *foc)
-{
-	switch(settings.sensor)
-	{
-	case abs_encoder:
-		/* Save the time when the rotor angle was sampled 					*
-		 * Place above the endat read to account for encoder internal delay */
-		foc->t_angle = CLK_CYCLES();
 
-		encoder_sample_flag = (!encoder_sample_flag) ? 1 : 0;
-
-		if(encoder_sample_flag){
-			/* Read motor angle from resolver sensor */
-			EnDat_Status_t endat_status = EnDat_Read(&endat);
-			if(endat_status != ENDAT_OK){
-				return ENCODER_READ_ERROR;
-			}
-			/* Convert encoder angular velocity to motor's flux velocity*/
-			foc->wr = -endat.velocity*mot_par.np;
-
-			foc->flux_position = - endat.position*mot_par.np;
-		}
-		else{
-			foc->flux_position = - endat.position*mot_par.np + foc->wr* *foc->Ts;
-		}
-		break;
-
-	case resolver:
-		break;
-
-	case inc_encoder:
-		foc->wr = mot_par.np * read_inc_encoder(&inc_enc);
-		break;
-	case none:
-		break;
-	}
-
-	return INVERTER_OK;
-}
 
 float vabc_mag, vabc_mag2;
+uint32_t park_ticks,park_time;
+uint32_t ipark_ticks,ipark_time;
+uint32_t clrk_time,clrk_ticks;
 /* Clarke-Park Transform for Current Control - Moving to dq-reference frame */
 Errors_t FOC_Clarke_Park_transform(foc_type_t *foc)
 {
@@ -172,21 +139,29 @@ Errors_t FOC_Clarke_Park_transform(foc_type_t *foc)
 
 	foc->Io = (foc->I1 + foc->I2 + foc->I3)/3;
 
+	clrk_ticks = CLK_CYCLES();
 	/* Clarke-Transform */
 	CLARKEF(foc->I1, foc->I2, foc->I3, &foc->Ia, &foc->Ib);
+
+//	arm_clarke_f32(foc->I1, foc->I2, &foc->Ia, &foc->Ib);
+	clrk_time = CLK_CYCLES() - clrk_ticks;
 
 	/*Transform line current to phase current to feed the controller*/
 	foc->Ia_ph = foc->Ia/sett_control.D_coeff;
 	foc->Ib_ph = foc->Ib/sett_control.D_coeff;
 
 	foc->phi_in = foc->phi;
-
+	park_ticks = CLK_CYCLES();
 	PARKF(foc->phi_in, foc->Ia_ph, foc->Ib_ph, &foc->Id, &foc->Iq);
-
+//	float sinval = arm_sin_f32(foc->phi_in);
+//	float cosval = arm_cos_f32(foc->phi_in);
+//	arm_park_f32(foc->Ia, foc->Ib, &foc->Id, &foc->Iq, sinval, cosval);
+	park_time = CLK_CYCLES() - park_ticks;
 	return INVERTER_OK;
 }
 
 int32_t valcap = 500;
+
 /* Inverse Transforms that feed SPWM signals : Must run at the switching frequency 8kHz */
 Errors_t ClarkeParkInverse(foc_type_t *foc)
 {
@@ -198,9 +173,11 @@ Errors_t ClarkeParkInverse(foc_type_t *foc)
 	foc->phi_out = foc->phi + foc->dphi_out;
 	/*-----------------------------------------------------*/
 
-	foc->Vdq_total = sqrt(foc->Vd * foc->Vd + foc->Vq * foc->Vq);
+	foc->Vdq_total = sqrtf(foc->Vd * foc->Vd + foc->Vq * foc->Vq);
 
+	ipark_ticks = CLK_CYCLES();
 	INVERSE_PARKF(foc->phi_out, &foc->Va, &foc->Vb, foc->Vd, foc->Vq);
+	ipark_time = CLK_CYCLES() - ipark_ticks;
 
 	/*Inverse Clarke*/
 	INVERSE_CLARKEF(&foc->V1, &foc->V2, &foc->V3, foc->Va, foc->Vb);
@@ -208,10 +185,10 @@ Errors_t ClarkeParkInverse(foc_type_t *foc)
 	switch(settings.zero_sequence){
 	case THIRD_HARMONIC_INJECTION:
 		/*Generate third harmonic sinewave*/
-		foc->Vzs = settings.ma3 * foc->Vdq_total * sin(3.0*atan2(foc->Va, foc->Vb));
+		foc->Vzs = settings.ma3 * foc->Vdq_total * arm_sin_f32(3.0*atan2f(foc->Va, foc->Vb));
 		break;
 	case MIN_MAX_INJECTION:
-		foc->Vzs = -0.5*(fmax(fmax(foc->V1, foc->V2), foc->V3) + fmin(fmin(foc->V1, foc->V2), foc->V3));
+		foc->Vzs = -0.5*(fmaxf(fmaxf(foc->V1, foc->V2), foc->V3) + fminf(fminf(foc->V1, foc->V2), foc->V3));
 		break;
 	case NONE:
 		foc->Vzs = 0;
@@ -233,25 +210,14 @@ Errors_t ClarkeParkInverse(foc_type_t *foc)
 	foc->V3_u16t = SATURATE(foc->V3_u16t, 0, 65535);
 
 	/* Scale CCR outputs according to Timer1 ARR */
-	foc->V1_out = ((float)foc->V1_u16t * (float)TIM1_Ticks - 2.0f)/65535.0f;
-	foc->V2_out = ((float)foc->V2_u16t * (float)TIM1_Ticks - 2.0f)/65535.0f;
-	foc->V3_out = ((float)foc->V3_u16t * (float)TIM1_Ticks - 2.0f)/65535.0f;
+	foc->V1_out = ((float)foc->V1_u16t * (float)pwm_tim_handle->Instance->ARR - 2.0f)/65535.0f;
+	foc->V2_out = ((float)foc->V2_u16t * (float)pwm_tim_handle->Instance->ARR - 2.0f)/65535.0f;
+	foc->V3_out = ((float)foc->V3_u16t * (float)pwm_tim_handle->Instance->ARR - 2.0f)/65535.0f;
 
 	return INVERTER_OK;
 }
 
-//	if(abs((int32_t)32768 - (int32_t)foc->V1_u16t) < valcap)
-//	{
-//		foc->V1_u16t = 32768;
-//	}
-//	if(abs((int32_t)32768 - (int32_t)foc->V2_u16t) < valcap)
-//	{
-//		foc->V2_u16t = 32768;
-//	}
-//	if(abs((int32_t)32768 - (int32_t)foc->V3_u16t) < valcap)
-//	{
-//		foc->V3_u16t = 32768;
-//	}
+
 
 float d_phi;
 float w_ref;
@@ -313,7 +279,7 @@ void measure_Rs()// LOCK ROTOR
 	Rs_av = (float)Moving_Average(&Rs_avg)/10000.0;
 }
 
-uint16_t mov_av1;
+uint32_t mov_av1;
 
 int32_t I1_array[DQ_ARRAY_SIZE],I2_array[DQ_ARRAY_SIZE];
 double I1ave,I2ave,I3ave,I1sum,I2sum,I3sum;
@@ -322,9 +288,9 @@ void adc_offset_calibration()
 {
 	mov_av1 = ma_pow2_push(&ma1, ADC1->JDR3);
 
-	adc_offset1 = (mov_av1 - (uint16_t)(ADC1_FS)/2);
-	adc_offset2 = ma_pow2_push(&ma2, ADC1->JDR2) - (uint16_t)(ADC1_FS)/2;
-	adc_offset3 = ma_pow2_push(&ma3, ADC1->JDR1) - (uint16_t)(ADC1_FS)/2;
+	adc_offset1 = (mov_av1 - (uint32_t)(ADC1_FS)/2);
+	adc_offset2 = ma_pow2_push(&ma2, ADC1->JDR2) - (uint32_t)(ADC1_FS)/2;
+	adc_offset3 = ma_pow2_push(&ma3, ADC1->JDR1) - (uint32_t)(ADC1_FS)/2;
 
 	Id_averagert.value = foc_out.adcval.value1;
 	Iq_averagert.value = foc_out.adcval.value2;
@@ -335,7 +301,7 @@ void adc_offset_calibration()
 	I2ave = (float)Moving_Average(&Iq_averagert);
 }
 // Initialize with an externally provided buffer of length N (N must be power of two)
-static inline void ma_pow2_init(ma_pow2_u16_t *ma, uint16_t *buffer, uint32_t N)
+static inline void ma_pow2_init(ma_pow2_u32_t *ma, uint32_t *buffer, uint32_t N)
 {
     ma->N = N;
     ma->mask = N - 1u;
@@ -343,13 +309,13 @@ static inline void ma_pow2_init(ma_pow2_u16_t *ma, uint16_t *buffer, uint32_t N)
     ma->sum = 0;
     ma->buf = buffer;
     ma->filled = 0;
-    memset(ma->buf, 0, N * sizeof(uint16_t));
+    memset(ma->buf, 0, N * sizeof(uint32_t));
 }
 
 // Push one new sample; returns the current average
-static inline uint16_t ma_pow2_push(ma_pow2_u16_t *ma, uint16_t x)
+static inline uint32_t ma_pow2_push(ma_pow2_u32_t *ma, uint32_t x)
 {
-    uint16_t old = ma->buf[ma->idx];
+    uint32_t old = ma->buf[ma->idx];
     ma->buf[ma->idx] = x;
     ma->sum += (uint32_t)x - (uint32_t)old;
 
@@ -361,7 +327,7 @@ static inline uint16_t ma_pow2_push(ma_pow2_u16_t *ma, uint16_t x)
     // For speed, precompute shift if you like; here we compute once per call cheaply by using __builtin_ctz
     uint32_t shift = __builtin_ctz(ma->N);
     uint32_t half  = (1u << shift) >> 1; // N/2 = 16384
-    return (uint16_t)((ma->sum + half) >> shift);
+    return (uint32_t)((ma->sum + half) >> shift);
 }
 
 int32_t Moving_Average(Moving_avg *mov_avg){

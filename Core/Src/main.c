@@ -35,9 +35,7 @@
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-
-
-
+#define RAD_TO_DEG 180.0f/M_TWOPI;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -105,6 +103,8 @@ uint32_t temp_time = 1000;
 
 uint16_t log_buf2[16];
 
+HAL_StatusTypeDef sv_st;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -132,10 +132,10 @@ int main(void)
   /* USER CODE BEGIN 1 */
   dwt_init_cycle_counter();
   bool st = settings_load_from_flash(&settings);
-  if(st == false)
+  if(st == false || sett_control.reset_flash)
   {
 	  sett_control.reset_flash = 1;
-	  handle_settings(&settings);
+	  sv_st = handle_settings(&settings);
   }
 
   logger_init_table();
@@ -181,8 +181,6 @@ int main(void)
   MX_TIM24_Init();
   MX_ADC1_Init();
   MX_TIM3_Init();
-  MX_TIM6_Init();
-  MX_TIM4_Init();
   MX_ADC2_Init();
   MX_SPI1_Init();
   MX_TIM15_Init();
@@ -196,9 +194,12 @@ int main(void)
   MX_UART8_Init();
   MX_USB_DEVICE_Init();
   MX_TIM2_Init();
+  MX_TIM4_Init();
+  MX_TIM6_Init();
+  MX_TIM5_Init();
   /* USER CODE BEGIN 2 */
 
-  if (settings.motor_connection == Y)
+  if (settings.motor_connection == WYE)
   {
 	  sett_control.Y_coeff = M_SQRT3;
 	  sett_control.D_coeff  = 1.0;
@@ -258,6 +259,7 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+
 	  set_control_loop_timer();
 
 	  GET_TICKS(time_last_while1, tick_last_while1, CLK_CYCLES());
@@ -284,6 +286,8 @@ int main(void)
 	  capture_local_monitor(temp_time);
 
 	  handle_settings(&settings);
+
+	  handle_resolver_offset();
 
 	  /*Toggles between while(1) and timer 1 interrupt*/
 	  while1_executed_flag = 1;
@@ -415,12 +419,12 @@ void PeriphCommonClock_Config(void)
 
   LL_RCC_SetCLKPClockSource(LL_RCC_CLKP_CLKSOURCE_HSI);
 }
-
+uint16_t cnt_ctrl,cnt_ctrl2;
 /* USER CODE BEGIN 4 */
 Errors_t control_run()
 {
 	Errors_t status = INVERTER_OK;
-
+	cnt_ctrl++;
 	status = read_encoder(&foc_out);
 	if(status != INVERTER_OK) return status;
 
@@ -428,21 +432,30 @@ Errors_t control_run()
 	switch(settings.motor_type)
 	{
 	case PMSM:
-		/* Align the inverter's d-axis to the motor's pm flux d-axis*/
-		foc_out.phi = foc_out.encoder_offset + foc_out.flux_position;
-		foc_out.wr_control = foc_out.wr;
+		switch(settings.mode)
+		{
+		case V_F:
+			status = v_f_control(&foc_out);
+			break;
+		case RESOLVER_CALIBRATION:
+			cnt_ctrl2++;
+			status = resolver_learn(&foc_out);
+			break;
+		default://FOC
+			/* Align the inverter's d-axis to the motor's pm flux d-axis*/
+			foc_out.phi = foc_out.flux_position;//foc_out.encoder_offset + foc_out.flux_position;
+			foc_out.wr_control = foc_out.wr;
+			status = FOC_Run();
+			break;
+		}
+
 		break;
 	case INDUCTION:
 		if(settings.sensored_control) foc_out.wr_control = foc_out.wr;
 		else foc_out.wr_control = foc_out.wr_est;
+
 		switch(settings.mode)
 		{
-		case FOC:
-			if(settings.sensored_control) MCM(&ctrl);
-			else MSCVM(&ctrl);
-			foc_out.phi = ctrl.theta_est;
-			status = FOC_Run();
-			break;
 		case V_F:
 			status = v_f_control(&foc_out);
 			break;
@@ -452,9 +465,16 @@ Errors_t control_run()
 		case DTC_SVM:
 			status = DTC_SVM_run(&foc_out);
 			break;
+		default://FOC
+			if(settings.sensored_control) MCM(&ctrl);
+			else MSCVM(&ctrl);
+			foc_out.phi = ctrl.theta_est;
+			status = FOC_Run();
+			break;
 		}
 		break;
 	}
+
 //	if(invstatus.actual_state == INVERTER_ENABLE) measure_Rs();
 	foc_out.wm = foc_out.wr_control/mot_par.np;
 	foc_out.motor_rpm = foc_out.wm*60.0f/(2.0f*M_PI);
@@ -465,11 +485,13 @@ Errors_t control_run()
 uint32_t dtout;
 
 volatile uint32_t sp_time;
+volatile uint32_t max_slow_loop_ts;
 volatile uint32_t cc_time;
 uint32_t max_cc_time,max_sp_time;
 
 volatile uint32_t slow_loop_ts, slow_loop_tick;
 volatile uint32_t fast_loop_ts, fast_loop_tick;
+volatile uint32_t max_fast_loop_ts;
 
 uint8_t timeout_cnt;
 uint32_t data_cnt;
@@ -478,6 +500,7 @@ uint32_t msg_cnt;
 void fast_loop(ctrl_type_t *ctrl)
 {
 	GET_TICKS(fast_loop_ts, fast_loop_tick, CLK_CYCLES());
+	if(fast_loop_ts > max_fast_loop_ts) max_fast_loop_ts = fast_loop_ts;
 
 	Errors_t status = 0;
 
@@ -518,9 +541,15 @@ void fast_loop(ctrl_type_t *ctrl)
 	if(cc_time > max_cc_time) max_cc_time = cc_time;
 }
 
+#define RESET_MEAS_INTERVAL 5000
+uint32_t last_time_meas;
+
+interval_t intervals;
+
 void slow_loop(ctrl_type_t *ctrl)
 {
 	GET_TICKS(slow_loop_ts, slow_loop_tick, CLK_CYCLES());
+	if(slow_loop_ts > max_slow_loop_ts) max_slow_loop_ts = slow_loop_ts;
 
 	Errors_t status = speed_control(ctrl);
 	if(status != INVERTER_OK) Inverter_Error_Handler(status);
@@ -531,25 +560,148 @@ void slow_loop(ctrl_type_t *ctrl)
 	}
 	sp_time = CLK_CYCLES() - slow_loop_tick;
 	if(sp_time > max_sp_time) max_sp_time = sp_time;
+
+	if(usb_send_data_batch_flag) last_time_meas = TIME_MS(); //dont reset the values if logging is enabled because then the monitor is inactive
+
+	if(TIME_MS() - last_time_meas > RESET_MEAS_INTERVAL) // sample and hold for proper monitor
+	{
+		intervals.cc_time = max_cc_time/550.0f;
+		intervals.cc_ts = max_fast_loop_ts/550.0f;
+		intervals.sp_time = max_sp_time/550.0f;
+		intervals.sp_ts = max_slow_loop_ts/550.0f;
+
+		max_cc_time = cc_time;
+		max_sp_time = sp_time;
+		max_fast_loop_ts = fast_loop_ts;
+		max_slow_loop_ts = slow_loop_ts;
+
+		last_time_meas = TIME_MS();
+	}
+
 }
 
-uint8_t stcnt;
-uint16_t Fs_trq_prv,Fs_speed_prv;
+TIM_HandleTypeDef *pwm_tim_handle;
+TIM_HandleTypeDef *fast_loop_tim_handle;
+TIM_HandleTypeDef *slow_loop_tim_handle;
+TIM_HandleTypeDef *adc1_tim_handle;
+
+uint32_t fast_loop_tim_psc = 1;
+uint32_t fast_loop_tim_ticks;
+uint32_t slow_loop_tim_psc = 1;
+uint32_t slow_loop_tim_ticks;
+uint32_t pwm_tim_psc = 1;
+uint32_t pwm_tim_ticks;
+uint32_t adc1_tim_psc = 1;
+uint32_t adc1_tim_ticks;
+uint32_t adc1_fsampl = 200;
+uint8_t setup_flag;
+
+static void set_psc(uint32_t *arr, uint32_t *psc, uint16_t fs)
+{
+	uint32_t psc_temp = *psc;
+	while(*arr > 65535)
+	{
+		psc_temp++;
+		*arr = TIM_CLK/(fs*psc_temp);
+	}
+	while(*arr < 20000 && psc_temp > 1)
+	{
+		psc_temp--;
+		*arr = TIM_CLK/(fs*psc_temp);
+	}
+	*psc = psc_temp;
+}
+
 void set_control_loop_timer()
 {
-	if(settings.mode == DTC_LUT)
-	{
-		settings.sampling_timing = ASYNC;
-	}
-	else
-	{
-		settings.sampling_timing = SYNC;
-	}
+	if(!setup_flag){
+		if(settings.mode == DTC_LUT)
+		{
+			settings.sampling_timing = ASYNC;
+		}
 
-	if(settings.sampling_timing != sett_control.prv_sampling_timing)
-	{
-		LL_GPIO_InitTypeDef GPIO_InitStruct = {0};
+		slow_loop_tim_handle = &htim2;
+		adc1_tim_handle = &htim4;
 		if(settings.sampling_timing == SYNC)
+		{
+			pwm_tim_handle = &htim1;
+			fast_loop_tim_handle = &htim1;
+		}
+		else
+		{
+			pwm_tim_handle = &htim1;
+			fast_loop_tim_handle = &htim5;
+		}
+
+		slow_loop_tim_ticks = TIM_CLK/(settings.Fs_speed*1000*slow_loop_tim_psc);
+		set_psc(&slow_loop_tim_ticks, &slow_loop_tim_psc, settings.Fs_speed*1000);
+		slow_loop_tim_handle->Instance->PSC = slow_loop_tim_psc - 1;
+		slow_loop_tim_handle->Instance->ARR = slow_loop_tim_ticks - 1;
+		ctrl.Ts_sp = 1.0/(double)(settings.Fs_speed*1000);
+		HAL_TIM_Base_Start_IT(slow_loop_tim_handle);
+
+		adc1_tim_handle->Instance->PSC = adc1_tim_psc - 1;
+		adc1_tim_ticks = TIM_CLK/(adc1_fsampl*1000*adc1_tim_psc);
+		adc1_tim_handle->Instance->ARR = adc1_tim_ticks - 1;
+
+		HAL_TIM_Base_Start(adc1_tim_handle);
+
+		if(settings.sampling_timing == SYNC)
+		{
+			settings.Fsw = settings.Fs_trq/2;
+
+			fast_loop_tim_ticks = TIM_CLK/(settings.Fs_trq*1000*fast_loop_tim_psc);
+			set_psc(&fast_loop_tim_ticks, &fast_loop_tim_psc, settings.Fs_trq*1000);
+			fast_loop_tim_handle->Instance->PSC = fast_loop_tim_psc - 1;
+			fast_loop_tim_handle->Instance->ARR = fast_loop_tim_ticks;
+			ctrl.Ts = 1.0/(double)(settings.Fs_trq*1000);
+
+			HAL_TIM_Base_Start_IT(fast_loop_tim_handle);
+		}
+		else
+		{
+			fast_loop_tim_handle->Instance->PSC = fast_loop_tim_psc - 1;
+			fast_loop_tim_ticks = TIM_CLK/(settings.Fs_trq*1000*fast_loop_tim_psc);
+			fast_loop_tim_handle->Instance->ARR = fast_loop_tim_ticks - 1;
+
+			ctrl.Ts = 1.0/(double)(settings.Fs_trq*1000);
+
+			HAL_TIM_Base_Start_IT(fast_loop_tim_handle);
+			if(settings.mode == DTC_LUT)
+			{
+				pwm_tim_ticks = 2;
+				HAL_TIM_Base_Stop_IT(pwm_tim_handle);
+
+//				adc1_tim_handle->Instance->PSC = adc1_tim_psc - 1;
+//				adc1_tim_ticks = TIM_CLK/(adc1_fsampl*1000*adc1_tim_psc);
+//				adc1_tim_handle->Instance->ARR = adc1_tim_ticks - 1;
+//
+//				HAL_TIM_Base_Start(adc1_tim_handle);
+			}
+			else
+			{
+				HAL_TIM_Base_Start_IT(pwm_tim_handle);
+				pwm_tim_ticks = TIM_CLK/(2*settings.Fsw*pwm_tim_psc);
+				set_psc(&pwm_tim_ticks, &pwm_tim_psc, 2*settings.Fsw*1000);
+			}
+
+			pwm_tim_handle->Instance->PSC = pwm_tim_psc - 1;
+			pwm_tim_handle->Instance->ARR = pwm_tim_ticks;
+		}
+		if(settings.mode == DTC_LUT)
+		{
+			settings.zero_sequence = NONE;
+		}
+		else
+		{
+			if(settings.zero_sequence == NONE)
+			{
+				settings.zero_sequence = MIN_MAX_INJECTION;
+			}
+		}
+
+		LL_GPIO_InitTypeDef GPIO_InitStruct = {0};
+		if(settings.mode != DTC_LUT)
 		{
 			GPIO_InitStruct.Pin = GPIO_PIN_8|GPIO_PIN_9|GPIO_PIN_10|GPIO_PIN_11
 					|GPIO_PIN_12|GPIO_PIN_13;
@@ -559,7 +711,7 @@ void set_control_loop_timer()
 			GPIO_InitStruct.Alternate = GPIO_AF1_TIM1;
 			LL_GPIO_Init(GPIOE, &GPIO_InitStruct);
 		}
-		else if(settings.sampling_timing == ASYNC)
+		else
 		{
 			GPIO_InitStruct.Pin = GPIO_PIN_8|GPIO_PIN_9|GPIO_PIN_10|GPIO_PIN_11
 					|GPIO_PIN_12|GPIO_PIN_13;
@@ -569,44 +721,8 @@ void set_control_loop_timer()
 			GPIO_InitStruct.Pull = LL_GPIO_PULL_NO;
 			LL_GPIO_Init(GPIOE, &GPIO_InitStruct);
 		}
-		sett_control.prv_sampling_timing = settings.sampling_timing;
-		stcnt++;
-	}
-	if(settings.Fs_trq != Fs_trq_prv)
-	{
-		TIM1_Ticks = TIM_CLK/(settings.Fs_trq*1000*TIM1_Psc);
-		while(TIM1_Ticks > 65535)
-		{
-			TIM1_Psc++;
-			TIM1_Ticks = TIM_CLK/(settings.Fs_trq*1000*TIM1_Psc);
-		}
-		while(TIM1_Ticks < 20000 && TIM1_Psc > 1)
-		{
-			TIM1_Psc--;
-			TIM1_Ticks = TIM_CLK/(settings.Fs_trq*1000*TIM1_Psc);
-		}
-		TIM1->PSC = TIM1_Psc - 1;
-		TIM1->ARR = TIM1_Ticks;
 
-		ctrl.Ts = 1.0/(double)(settings.Fs_trq*1000);
-		Fs_trq_prv = settings.Fs_trq;
-	}
-	if(settings.Fs_speed != Fs_speed_prv)
-	{
-		TIM2->PSC = TIM2_PSC - 1;
-		TIM2_Ticks = TIM_CLK/(settings.Fs_speed*1000*TIM2_PSC);
-		TIM2->ARR = TIM2_Ticks - 1;
-
-		ctrl.Ts_sp = 1.0/(double)(settings.Fs_speed*1000);
-		Fs_speed_prv = settings.Fs_speed;
-	}
-	if(settings.mode != DTC_LUT)
-	{
-		settings.Fsw = settings.Fs_trq/2;
-	}
-	else
-	{
-		settings.zero_sequence = NONE;
+		setup_flag++;
 	}
 }
 /* USER CODE END 4 */
@@ -703,7 +819,7 @@ void Error_Handler(void)
 
 	  invstatus.status = Motor_Temp_sense(&supply, &motor_temp);
 
-	  invstatus.status = MCU_Temp_sense(&supply);
+//	  invstatus.status = MCU_Temp_sense(&supply);
 
 	  EnclosureFansControl(&supply, &igbt_temp, 1);
 

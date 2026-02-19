@@ -44,10 +44,8 @@ float signed_v1, signed_v2, signed_v3;
 
 uint8_t vcnt = 0;
 
-Moving_avg Tsw_ave;
-uint32_t fsw_ave;
-
-uint32_t tsw_temp;
+uint32_t dtc_sw_period_actual[3];
+uint32_t dtc_fsw_actual[4];
 
 double gm;
 float fhp;
@@ -92,8 +90,6 @@ void dtc_init()
 
 	dtc.psi_hyst = settings.dtclut_flux_hyst;
 
-	Tsw_ave.sample_number = 50;
-
 	dtc.tau = 50e-3;
 	w_tau1 = 10e-3;
 	w_tau2 = 20e-3;
@@ -105,7 +101,7 @@ void dtc_init()
 
 	dtc.wlpf_tau = 10e-3;
 
-	fhp = 0.5;                // e.g., 2.0 Hz
+	fhp = 2;                // e.g., 2.0 Hz
 
 	dtc.lamda = settings.dtc_lamda;
 
@@ -116,6 +112,7 @@ void dtc_init()
 	dtc.trq_Kp = settings.dtcsvm_Kp_trq;
 	dtc.trq_Ki = settings.dtcsvm_Ki_trq;
 
+	dtc.fw_Ki = 10.0f;
 }
 
 float psi_sqr;
@@ -182,13 +179,49 @@ static inline void HankkinenLuomi_flux_estimator(foc_type_t *foc, dtc_type_t *dt
 
 }
 
-uint8_t flux_integrator;
+double psi_a_vm, psi_b_vm;
+double psi_r_cm, psi_s_cm;
+double psi_a_cm, psi_b_cm;
+double psi_a_cm_lp, psi_b_cm_lp;
+
+static inline void VM_CM_estimator(foc_type_t *foc, dtc_type_t *dtc)
+{
+	/*voltage model with highpass*/
+	gm = 2*M_PI*(double)fhp*(double)*foc->Ts;
+	psi_a_vm = dtc->dpsi_a * *foc->Ts + (1.0-gm) * psi_a_vm;
+	psi_b_vm = dtc->dpsi_b * *foc->Ts + (1.0-gm) * psi_b_vm;
+
+	/*current model*/
+	psi_r_cm += *foc->Ts * (-mot_par.RR/mot_par.LM * psi_r_cm + mot_par.RR * foc->Id);
+	if(invstatus.actual_state != INVERTER_ENABLE) psi_r_cm = 0;
+
+	INVERSE_PARKF(dtc->psi_angle, &psi_a_cm, &psi_b_cm, psi_r_cm, 0);
+
+	double psi_a_s_cm = (psi_a_cm_lp + foc->Ia_ph*mot_par.Lsig);
+	double psi_b_s_cm = (psi_b_cm_lp + foc->Ib_ph*mot_par.Lsig);
+
+	psi_a_cm_lp = gm*psi_a_s_cm + (1.0-gm) * psi_a_cm_lp;
+	psi_b_cm_lp = gm*psi_b_s_cm + (1.0-gm) * psi_b_cm_lp;
+
+	dtc->psi_a = psi_a_vm + psi_a_cm_lp;
+	dtc->psi_b = psi_b_vm + psi_b_cm_lp;
+}
+
+uint8_t flux_integrator = 1;
 static inline void modified_DFO(foc_type_t *foc, dtc_type_t *dtc)
 {
-	/* Scale CCR outputs according to Timer1 ARR */
-	dtc->V1_fb = foc->Vdc*((float)TIM1->CCR1 - ((float)(TIM1_Ticks-1)/2.0f))/(float)TIM1_Ticks;
-	dtc->V2_fb = foc->Vdc*((float)TIM1->CCR2 - ((float)(TIM1_Ticks-1)/2.0f))/(float)TIM1_Ticks;
-	dtc->V3_fb = foc->Vdc*((float)TIM1->CCR3 - ((float)(TIM1_Ticks-1)/2.0f))/(float)TIM1_Ticks;
+	if(settings.mode == DTC_SVM){
+		/* Scale CCR outputs according to Timer1 ARR */
+		dtc->V1_fb = foc->Vdc*((float)TIM1->CCR1 - ((float)(pwm_tim_handle->Instance->ARR-1)/2.0f))/(float)pwm_tim_handle->Instance->ARR;
+		dtc->V2_fb = foc->Vdc*((float)TIM1->CCR2 - ((float)(pwm_tim_handle->Instance->ARR-1)/2.0f))/(float)pwm_tim_handle->Instance->ARR;
+		dtc->V3_fb = foc->Vdc*((float)TIM1->CCR3 - ((float)(pwm_tim_handle->Instance->ARR-1)/2.0f))/(float)pwm_tim_handle->Instance->ARR;
+	}
+	else
+	{
+		dtc->V1_fb = foc->Vdc*((float)dtc->sw_table_out[0] - 0.5f);
+		dtc->V2_fb = foc->Vdc*((float)dtc->sw_table_out[1] - 0.5f);
+		dtc->V3_fb = foc->Vdc*((float)dtc->sw_table_out[2] - 0.5f);
+	}
 
 	if(invstatus.hw_status_type.critical_hw_status != HW_INVERTER_ENABLED)
 	{
@@ -206,9 +239,12 @@ static inline void modified_DFO(foc_type_t *foc, dtc_type_t *dtc)
 
 	/* Clarke-Transform */
 	CLARKEF(foc->I1, foc->I2, foc->I3, &foc->Ia, &foc->Ib);
+
 	/*Transform line current to phase current to feed the controller*/
 	foc->Ia_ph = foc->Ia/sett_control.D_coeff;
 	foc->Ib_ph = foc->Ib/sett_control.D_coeff;
+
+	PARKF(dtc->psi_angle, foc->Ia_ph, foc->Ib_ph, &foc->Id, &foc->Iq);
 
 	/*multiply with sqrt(3) for delta connection*/
 	dtc->dpsi_a = dtc->Va_fb*sett_control.D_coeff - foc->Ia_ph * mot_par.Rs;
@@ -220,9 +256,7 @@ static inline void modified_DFO(foc_type_t *foc, dtc_type_t *dtc)
 		HankkinenLuomi_flux_estimator(foc, dtc);
 		break;
 	case 1:
-		gm = 2*M_PI*(double)fhp*(double)*foc->Ts;
-		dtc->psi_a = dtc->dpsi_a * *foc->Ts + (1.0-gm) * dtc->psi_a;
-		dtc->psi_b = dtc->dpsi_b * *foc->Ts + (1.0-gm) * dtc->psi_b;
+		VM_CM_estimator(foc, dtc);
 		break;
 	}
 
@@ -257,36 +291,50 @@ static inline void modified_DFO(foc_type_t *foc, dtc_type_t *dtc)
 
 }
 
-void dtc_field_weakening_control(foc_type_t *foc, dtc_type_t *dtc)
+static inline void calc_psi_min()
 {
-	if((dtc->psi_angle < (M_PI - 0.2f)) && (dtc->psi_angle > (-M_PI + 0.2f))){
-		foc->w1 = (2.0f * (dtc->psi_angle - dtc->psi_angle_prv)	/* Note: derivative on measurement, therefore minus sign in front of equation! */
-				+ (2.0f * dtc->tau - *foc->Ts) * foc->w1)
-	                        				/ (2.0f * dtc->tau + *foc->Ts);
-	}
-	dtc->psi_angle_prv = dtc->psi_angle;
+	float Vmax = 0.6349f*foc_out.Vdc/2.0f;
+	float Ed = foc_out.w1*dtc.psi_ref;
 
-	mot_par.nom_rpm = mot_par.no_load_rpm*foc->Vdc/mot_par.V_base;
+	float LsIs = mot_par.Ls*sqrtf(powf(foc_out.Ia_ph, 2.0f)+powf(foc_out.Ib_ph, 2.0f));
+	if(LsIs < 1e-6) LsIs = 1e-6;
+	foc_out.w2max = sqrtf(powf(Vmax, 2.0f)+powf(Ed, 2.0f))/LsIs;
 
-	mot_par.w_base = mot_par.nom_rpm * 2.0f*M_PI/60.0f;
+	float temp1 = dtc.psi_ref * mot_par.np * foc_out.w2max;
+	if(temp1 < 1e-6) temp1 = 1e-6;
 
-	float trq_error;
+	dtc.psi_min = mot_par.RR/mot_par.LM * 2.0f/3.0f * dtc.trq_ref/(temp1);
 
-	if(fabs(foc->w1) > mot_par.w_base/2)
-	{
-		trq_error = 1.1f*dtc->trq_actual - dtc->trq_ref;
-	}
-	else
-	{
-		trq_error = 1;
-	}
+	dtc.psi_min = SATURATE(dtc.psi_min, mot_par.psi_min, mot_par.psi_nom);
+}
 
-	dtc->psi_ref_nonsat =  dtc->psi_ref_nonsat + dtc->kfw * *foc->Ts * trq_error;
+float delta_t = 2e-3;
+static inline void calc_delta_t()
+{
+	float div1 = (3.0f*mot_par.np*dtc.psi_ref);
+	if(div1 < 1e-6) div1 = 1e-6;
 
-	/*Saturate Output*/
-	dtc->psi_ref_sat = fmin(fmax(dtc->psi_ref_nonsat, mot_par.psi_min - mot_par.psi_nom), 0);
+	float div2 = (foc_out.Vdc - 2.0f*dtc.psi_ref*foc_out.w1);
+	if(fabsf(div2) < 1e-6) div2 = 1e-6;
+	dtc.delta_t = 4.0f*mot_par.Lsig/div1 * dtc.trq_hyst/div2;
 
-	dtc->psi_ref = dtc->psi_ref_sat + mot_par.psi_nom;
+
+}
+void dtc_field_weakening_control()
+{
+	calc_psi_min();
+
+	calc_delta_t();
+
+	if(dtc.dtrq) dtc.fw_time += *foc_out.Ts;
+
+	else	      dtc.fw_time = 0;
+
+	if(dtc.fw_time > dtc.delta_t) dtc.psi_ref -= *foc_out.Ts * dtc.fw_Ki;
+
+	else						  dtc.psi_ref += *foc_out.Ts * dtc.fw_Ki;
+
+	dtc.psi_ref = SATURATE(dtc.psi_ref, dtc.psi_min, mot_par.psi_nom);
 }
 
 static inline void dtc_control(foc_type_t *foc, dtc_type_t *dtc)
@@ -366,15 +414,8 @@ static inline void dtc_control(foc_type_t *foc, dtc_type_t *dtc)
 	}
 }
 
-static inline void limit_fsw(dtc_lim_fsw_type_t *dtc_flim, uint8_t *sw_table_in, uint8_t *sw_table_out)
+static inline void limit_fsw(dtc_lim_fsw_type_t *dtc_flim, uint8_t *sw_table_in, uint16_t *sw_table_out)
 {
-	Tsw_ave.value = dtc_flim->last_delta_t[0];
-
-	tsw_temp = Moving_Average(&Tsw_ave);
-	if(tsw_temp){
-		fsw_ave = 1e6/tsw_temp;
-	}
-
 	for(int i=0; i<3; i++){
 
 		dtc_flim->sw_table_in[i] = sw_table_in[i];
@@ -406,6 +447,31 @@ static inline void limit_fsw(dtc_lim_fsw_type_t *dtc_flim, uint8_t *sw_table_in,
 		sw_table_out[i] = dtc_flim->sw_table_out[i];
 
 		dtc_flim->sw_table_out_prv[i] = dtc_flim->sw_table_out[i];
+
+	}
+}
+
+uint8_t sw_table_in_prv[3];
+uint32_t prv_sw_time[3];
+uint8_t dtc_sw_cnt[3];
+
+static inline void fsw_monitor(uint16_t *sw_table_in)
+{
+	for(int i=0; i<3; i++){
+
+		if (sw_table_in[i] != sw_table_in_prv[i]) {  // a real switch occurred
+	    	dtc_sw_period_actual[i] += TIME_US() - prv_sw_time[i];
+	    	prv_sw_time[i]   = TIME_US();
+	    	dtc_sw_cnt[i]++;
+		}
+
+		if(dtc_sw_cnt[i] == 64)
+		{
+			dtc_fsw_actual[i] = dtc_sw_cnt[i]/2 * 1e6/dtc_sw_period_actual[i];
+			dtc_sw_period_actual[i] = 0;
+			dtc_sw_cnt[i] = 0;
+		}
+		sw_table_in_prv[i] = sw_table_in[i];
 	}
 }
 
@@ -459,41 +525,41 @@ static inline void dtc_svm_control(foc_type_t *foc, dtc_type_t *dtc)
 	foc->Vq = dtc_vdq.Vq;
 }
 
-static inline void assign_tim_values(uint8_t sw_table[3])
+static inline void assign_tim_values(uint16_t sw_table[3])
 {
 	if(sw_table[0])
 	{
-		TIM1->CCR1 = TIM1->ARR;
+//		TIM1->CCR1 = TIM1->ARR;
 		GPIO_WRITE(GPIOE, GPIO_PIN_9, 1);
 		GPIO_WRITE(GPIOE, GPIO_PIN_8, 0);
 	}
 	else
 	{
-		TIM1->CCR1 = 0;
+//		TIM1->CCR1 = 0;
 		GPIO_WRITE(GPIOE, GPIO_PIN_9, 0);
 		GPIO_WRITE(GPIOE, GPIO_PIN_8, 1);
 	}
 	if(sw_table[1])
 	{
-		TIM1->CCR2 = TIM1->ARR;
+//		TIM1->CCR2 = TIM1->ARR;
 		GPIO_WRITE(GPIOE, GPIO_PIN_11, 1);
 		GPIO_WRITE(GPIOE, GPIO_PIN_10, 0);
 	}
 	else
 	{
-		TIM1->CCR2 = 0;
+//		TIM1->CCR2 = 0;
 		GPIO_WRITE(GPIOE, GPIO_PIN_11, 0);
 		GPIO_WRITE(GPIOE, GPIO_PIN_10, 1);
 	}
 	if(sw_table[2])
 	{
-		TIM1->CCR3 = TIM1->ARR;
+//		TIM1->CCR3 = TIM1->ARR;
 		GPIO_WRITE(GPIOE, GPIO_PIN_13, 1);
 		GPIO_WRITE(GPIOE, GPIO_PIN_12, 0);
 	}
 	else
 	{
-		TIM1->CCR3 = 0;
+//		TIM1->CCR3 = 0;
 		GPIO_WRITE(GPIOE, GPIO_PIN_13, 0);
 		GPIO_WRITE(GPIOE, GPIO_PIN_12, 1);
 	}
@@ -505,7 +571,7 @@ void DTC_LUT_run(foc_type_t *foc)
 
 	modified_DFO(foc, &dtc);
 
-//	dtc_field_weakening_control(foc, &dtc);
+	dtc_field_weakening_control();
 
 	if((ctrl.velocity_request == 0 && ctrl.num_trq_req == 0) && fabsf(foc_out.w1 < 2))
 	{
@@ -518,7 +584,8 @@ void DTC_LUT_run(foc_type_t *foc)
 
 	limit_fsw(&dtc_flim, (uint8_t*)switch_state[dtc.vector], dtc.sw_table_out);
 
-//	memcpy(dtc.sw_table_out, (uint8_t*)switch_state[dtc.vector], 3);
+	fsw_monitor(dtc.sw_table_out);
+
 	assign_tim_values(dtc.sw_table_out);
 }
 
