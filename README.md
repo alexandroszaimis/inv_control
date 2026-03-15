@@ -4,7 +4,7 @@ Compatible with gui v5 for operation and data logging, real time downsampled dat
 
 Motor parameters, control method, inverter settings all set from the gui and saved to flash automatically.
 
-Sensored FOC for PMSM with Fieldweakening and Speed Control.
+Sensored FOC for PMSM with Fieldweakening and Speed Control. Also basic MTPA(accounting for constant Ld-Lq).
 
 Sensored|Sensorless control for IM with DTC|FOC.(DTC Hard limit for switching frequency).
 
