@@ -10,8 +10,6 @@ uint8_t save_offset_buf_flag = 0;
 
 Start start;
 
-float ph_advancing_coeff_out = 1.5;
-
 uint32_t dtin;
 
 double *Vref;
@@ -150,7 +148,6 @@ Errors_t FOC_Clarke_Park_transform(foc_type_t *foc)
 	foc->Ia_ph = foc->Ia/sett_control.D_coeff;
 	foc->Ib_ph = foc->Ib/sett_control.D_coeff;
 
-	foc->phi_in = foc->phi;
 	park_ticks = CLK_CYCLES();
 	PARKF(foc->phi_in, foc->Ia_ph, foc->Ib_ph, &foc->Id, &foc->Iq);
 //	float sinval = arm_sin_f32(foc->phi_in);
@@ -165,12 +162,7 @@ int32_t valcap = 500;
 /* Inverse Transforms that feed SPWM signals : Must run at the switching frequency 8kHz */
 Errors_t ClarkeParkInverse(foc_type_t *foc)
 {
-	/*advance angle according to firmware and sensor delays*/
-	foc->dt_out = ph_advancing_coeff_out* *foc_out.Ts;
 
-	foc->dphi_out = (float)foc->dt_out * foc->wr_control;
-
-	foc->phi_out = foc->phi + foc->dphi_out;
 	/*-----------------------------------------------------*/
 
 	foc->Vdq_total = sqrtf(foc->Vd * foc->Vd + foc->Vq * foc->Vq);
@@ -178,9 +170,13 @@ Errors_t ClarkeParkInverse(foc_type_t *foc)
 	ipark_ticks = CLK_CYCLES();
 	INVERSE_PARKF(foc->phi_out, &foc->Va, &foc->Vb, foc->Vd, foc->Vq);
 	ipark_time = CLK_CYCLES() - ipark_ticks;
+	float phi_6th = fmodf(6*foc->phi + ph_advancing_coeff_out * *foc_out.Ts * foc_out.wr_control, M_TWOPI);
+	INVERSE_PARKF(phi_6th, &foc->Va_6th, &foc->Vb_6th, foc->Vd_6th, foc->Vq_6th);
 
+	double Va = foc->Va + foc->Va_6th;
+	double Vb = foc->Vb + foc->Vb_6th;
 	/*Inverse Clarke*/
-	INVERSE_CLARKEF(&foc->V1, &foc->V2, &foc->V3, foc->Va, foc->Vb);
+	INVERSE_CLARKEF(&foc->V1, &foc->V2, &foc->V3, Va, Vb);
 
 	switch(settings.zero_sequence){
 	case THIRD_HARMONIC_INJECTION:
@@ -237,7 +233,7 @@ Errors_t v_f_control(foc_type_t *foc)
 
 	ctrl.Vd_nonsat = 0;
 	ctrl.Vq_nonsat = mot_par.V_base*w_ref*60.0/(mul*M_TWOPI*mot_par.no_load_rpm*settings.np);
-	CC_Output Vdq_output = voltage_sat(&ctrl);
+	voltage_sat(&ctrl, &ctrl_6th);
 
 	foc->Vd = Vdq_output.Vd;
 	foc->Vq = Vdq_output.Vq;//v_f_ratio * (float)ctrl.velocity_request/VOLTAGE_NOM;

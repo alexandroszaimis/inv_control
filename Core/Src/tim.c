@@ -918,19 +918,36 @@ uint16_t TIM8_Ticks;
 
 uint8_t flag;
 
-uint32_t int_time, int_tick;
+uint32_t int_tick;
 
-void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+uint32_t tim1cnt;
+
+volatile uint32_t sp_time;
+volatile uint32_t max_slow_loop_ts;
+volatile uint32_t cc_time;
+uint32_t max_cc_time,max_sp_time;
+
+volatile uint32_t slow_loop_ts, slow_loop_tick;
+volatile uint32_t fast_loop_ts, fast_loop_tick;
+volatile uint32_t max_fast_loop_ts;
+
+uint8_t timeout_cnt;
+
+int8_t up_flag;
+void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
+    if (hadc->Instance == ADC1) {
 
-	if (htim == fast_loop_tim_handle)
-	{
-		int_tick = CLK_CYCLES();
+    	int_tick = TIM1->CNT;
+    	if(int_tick < TIM1->ARR/2)	up_flag = 1;
+    	else up_flag = -1;
+
+    	GET_TICKS(fast_loop_ts, fast_loop_tick, CLK_CYCLES());
+    	if(fast_loop_ts > max_fast_loop_ts) max_fast_loop_ts = fast_loop_ts;
 
 		/* Check the time since the last time while(1) was executed *
 		 * If the time exceeds the THRESHOLD, call error handler    */
 		tim_while = TIME_US() - tim_prev;
-
 		if(tim_while > (settings.wh1_timeout_thres) && start.status == DONE) Inverter_Error_Handler(WHILE1_TIMEOUT);
 
 		fast_loop(&ctrl);
@@ -938,16 +955,64 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 		if(while1_executed_flag){
 			HAL_GPIO_TogglePin(WTCHDG_INPUT_GPIO_Port, WTCHDG_INPUT_Pin);
 			while1_executed_flag = 0; // reset while1 flag and wait for while1 to set it again
-
-//			DAC_Update();
 		}
 
-		int_time = CLK_CYCLES() - int_tick;
+		if(up_flag > 0) cc_time = TIM1->CNT;
+		else			cc_time = TIM1->ARR -  TIM1->CNT;
+
+		if(cc_time > max_cc_time) max_cc_time = cc_time;
+
+		if((up_flag > 0 && TIM1->CNT > 0.95*TIM1->ARR) || (up_flag < 0 && TIM1->CNT < 0.05*TIM1->ARR) || tim1cnt > 1)
+		{
+			timeout_cnt++;
+			if(timeout_cnt >= 10) Inverter_Error_Handler(INVERSE_TRANSFORM_TIMEOUT);
+		}
+		tim1cnt = 0;
+    }
+}
+
+#define RESET_MEAS_INTERVAL 5000
+uint32_t last_time_meas;
+
+interval_t intervals;
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+
+	if (htim == fast_loop_tim_handle)
+	{
+		tim1cnt++;
+		Errors_t status = INVERTER_OK;
+
+		status = read_encoder();
+		if(status != INVERTER_OK)
+			Inverter_Error_Handler(ENCODER_READ_ERROR);
 	}
 
 	if (htim == &htim2)
 	{
+		GET_TICKS(slow_loop_ts, slow_loop_tick, CLK_CYCLES());
+		if(slow_loop_ts > max_slow_loop_ts) max_slow_loop_ts = slow_loop_ts;
+
 		slow_loop(&ctrl);
+
+		sp_time = CLK_CYCLES() - slow_loop_tick;
+		if(sp_time > max_sp_time) max_sp_time = sp_time;
+
+		if(TIME_MS() - last_time_meas > RESET_MEAS_INTERVAL) // sample and hold for proper monitor
+		{
+			intervals.cc_time = max_cc_time/275.0f;
+			intervals.cc_ts = max_fast_loop_ts/550.0f;
+			intervals.sp_time = max_sp_time/550.0f;
+			intervals.sp_ts = max_slow_loop_ts/550.0f;
+
+			max_cc_time = cc_time;
+			max_sp_time = sp_time;
+			max_fast_loop_ts = fast_loop_ts;
+			max_slow_loop_ts = slow_loop_ts;
+
+			last_time_meas = TIME_MS();
+		}
 	}
 
 	if (htim == &htim6) {

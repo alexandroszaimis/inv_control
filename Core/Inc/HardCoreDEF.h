@@ -141,9 +141,7 @@
 /* ------------ ADC Parameters ------------ */
 //#define SMPL_FRQ_ADC1				200000	 			/*Hz, sampling frequency of adc1*/
 #define SMPL_FRQ_ADC2				1000				/*Hz, sampling frequency of adc2*/
-#define SMPL_FRQ_ADC3				100				/*Hz, sampling frequency of adc3*/
-#define ADC2_FS						65535.0
-#define ADC3_FS						65535.0
+#define SMPL_FRQ_ADC3				1000				/*Hz, sampling frequency of adc3*/
 #define ADC_BUF_LEN2 				3					/*ADC2 Number of regular channels*/
 #define ADC_BUF_LEN3 				9					/*ADC3 Number of regular channels*/
 #define ADC2_SAMPLE_TIME			1000/SMPL_FRQ_ADC2	/*ms, adc sample time for various measurements*/
@@ -153,6 +151,7 @@
 
 /* ------------ Moving Average Parameters ------------ */
 #define DQ_ARRAY_SIZE 				10
+#define VREF_ARRAY_SIZE				1000
 #define SUPPLY_ARRAY_SIZE			50
 #define VDC_ARRAY_SIZE				10
 #define HZ_ARRAY_SIZE 				40
@@ -162,11 +161,19 @@
 /* ------------ Moving Average Parameters ------------ */
 
 /*-------------Encoder Parameters----------------------*/
-#define ENCODER_MAX_VALUE			262144			/*Encoder 18 bits, giving this max value*/
+#define DEF_ENCODER_MAX_VALUE		   262144			/*Encoder 18 bits, giving this max value*/
+#define DEF_USE_SINGLE_ENCODER_OFFSET  1
+#define DEF_ENCODER_SAMPLE_DIV		   1
+
 #define ENCODER_ERROR_TRIGGER		5				/*Errors from the evaluate data before entering error_handler*/
 #define ENDAT_DATALENGTH			18				/*Number of bits of data*/
 #define ENDAT_VERSION				0				/*0 for ENDAT 2.1*/
-#define OFFSET_BUF_SIZE 			(ENCODER_MAX_VALUE/8)
+#define OFFSET_BUF_SIZE 			65536
+
+#define DEF_RESOLVER_NP			1
+#define DEF_RESOLVER_EXCITATION 10
+#define DEF_RESOLVER_RESOLUTION 16
+
 /*-------------Encoder Parameters----------------------*/
 #define POSITIVE_RPM_ERROR_THRESHOLD 2000			/*rpm, Above the max set velocity + threshold -> VELOCITY EXCEEDS MAXIMUM error*/
 #define NEGATIVE_RPM_ERROR_THRESHOLD 1000			/*rpm, Below the min set velocity + threshold -> VELOCITY EXCEEDS MAXIMUM error*/

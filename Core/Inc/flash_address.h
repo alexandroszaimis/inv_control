@@ -15,7 +15,7 @@
 
 #define USER_CONFIG_BANK        FLASH_BANK_1
 #define USER_CONFIG_ADDR   		(ADDR_FLASH_SECTOR_4)
-#define RESOLVER_OFFSET_ADDR    (ADDR_FLASH_SECTOR_7)
+#define RESOLVER_OFFSET_ADDR    (ADDR_FLASH_SECTOR_6)
 //__________________________________________________
 #define PARAMS_ARE_INITIALIZED_VALUE	(0x00112233)
 
@@ -23,7 +23,8 @@ extern HAL_StatusTypeDef Timers_DeInit();
 
 extern uint8_t save_offset_buf_flag;
 extern uint8_t load_offset_buf_flag;
-extern int16_t offset_buf[OFFSET_BUF_SIZE];
+extern uint16_t offset_buf[OFFSET_BUF_SIZE];
+extern uint16_t single_offset;
 
 extern Errors_t GD_Enable(InvStatus *invstatus, Pwr_Lim *pwrlim, Start_t status);
 extern settings_t temp_settings;

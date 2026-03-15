@@ -166,7 +166,7 @@ uint16_t cntpsi;
 
 float wmin = 5;
 
-static inline void HankkinenLuomi_flux_estimator(foc_type_t *foc, dtc_type_t *dtc)
+inline void HinkkanenLuomi_flux_estimator(foc_type_t *foc, dtc_type_t *dtc)
 {
 	float w = foc->w1;
 //	if(w >= 0 && w < wmin) w = wmin;
@@ -184,7 +184,7 @@ double psi_r_cm, psi_s_cm;
 double psi_a_cm, psi_b_cm;
 double psi_a_cm_lp, psi_b_cm_lp;
 
-static inline void VM_CM_estimator(foc_type_t *foc, dtc_type_t *dtc)
+inline void VM_CM_estimator(foc_type_t *foc, dtc_type_t *dtc)
 {
 	/*voltage model with highpass*/
 	gm = 2*M_PI*(double)fhp*(double)*foc->Ts;
@@ -208,9 +208,9 @@ static inline void VM_CM_estimator(foc_type_t *foc, dtc_type_t *dtc)
 }
 
 uint8_t flux_integrator = 1;
-static inline void modified_DFO(foc_type_t *foc, dtc_type_t *dtc)
+void modified_DFO(foc_type_t *foc, dtc_type_t *dtc)
 {
-	if(settings.mode == DTC_SVM){
+	if(settings.mode != DTC_LUT){
 		/* Scale CCR outputs according to Timer1 ARR */
 		dtc->V1_fb = foc->Vdc*((float)TIM1->CCR1 - ((float)(pwm_tim_handle->Instance->ARR-1)/2.0f))/(float)pwm_tim_handle->Instance->ARR;
 		dtc->V2_fb = foc->Vdc*((float)TIM1->CCR2 - ((float)(pwm_tim_handle->Instance->ARR-1)/2.0f))/(float)pwm_tim_handle->Instance->ARR;
@@ -253,7 +253,7 @@ static inline void modified_DFO(foc_type_t *foc, dtc_type_t *dtc)
 	switch(flux_integrator)
 	{
 	case 0:
-		HankkinenLuomi_flux_estimator(foc, dtc);
+		HinkkanenLuomi_flux_estimator(foc, dtc);
 		break;
 	case 1:
 		VM_CM_estimator(foc, dtc);
@@ -489,8 +489,6 @@ static inline float svm_pi(float error, float Kp, float Ki, float Aw, float Ts, 
 	return *integral+proportional;
 }
 
-CC_Output dtc_vdq;
-
 double pi_Vd, pi_Vq;
 double psi_d, psi_q;
 
@@ -519,10 +517,8 @@ static inline void dtc_svm_control(foc_type_t *foc, dtc_type_t *dtc)
 	float dec_q = (settings.dtcsvm_use_dec) ? foc->w1 * psi_d : 0.0f;
 	ctrl.Vq_nonsat = pi_Vq + iq_x_rs + dec_q;
 
-	dtc_vdq = voltage_sat(&ctrl);
+	voltage_sat(&ctrl, &ctrl_6th);
 
-	foc->Vd = dtc_vdq.Vd;
-	foc->Vq = dtc_vdq.Vq;
 }
 
 static inline void assign_tim_values(uint16_t sw_table[3])

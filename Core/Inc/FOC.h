@@ -9,18 +9,23 @@
 #include "EnDat.h"
 
 extern double *Vref;
-
+extern float vref_f32;
 extern uint8_t mode;
-
+extern float ph_advancing_coeff_out;
 extern Start start;
 
+extern void voltage_sat(ctrl_type_t *ctrl, ctrl_type_t *ctrl_6th);
+
 extern motor_parameters_t mot_par;
+
+extern CC_Output Vdq_output;
+extern CC_Output Vdq_output_6th;
 
 extern ma_pow2_u32_t ma1;
 extern ma_pow2_u32_t ma2;
 extern ma_pow2_u32_t ma3;
 
-extern CC_Output voltage_sat(ctrl_type_t *ctrl);
+extern void CurrentControl();
 
 extern void DTC_LUT_run(foc_type_t *foc);
 

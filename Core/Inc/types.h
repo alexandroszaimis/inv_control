@@ -166,6 +166,61 @@ typedef struct {
 
 } motor_parameters_t;
 
+typedef struct
+{
+	double psi_a;
+	double psi_b;
+	float trq_actual;
+	float trq_ref;
+	float trq_hyst;
+	float psi_ref;
+	float psi_ref_nonsat;
+	float psi_ref_sat;
+	float kfw;
+	float psi_actual;
+	float psi_hyst;
+	float psi_angle;
+	float psi_angle_6;
+	float psi_angle_prv;
+	uint16_t sector;
+	int8_t dtrq;
+	int8_t dpsi;
+
+	uint8_t arr_line;
+	uint16_t vector;
+	uint8_t prcntg;
+	uint16_t sw_table_out[3];
+
+	float V_fb[3];
+
+	float tau;
+	float wlpf_tau;
+	float lamda;
+
+	float dpsi_a;
+	float dpsi_b;
+
+	float psi_error;
+	float trq_error;
+	float flux_Kp;
+	float flux_Ki;
+	float flux_Aw;
+	float trq_Kp;
+	float trq_Ki;
+	float trq_Aw;
+	float flux_integral;
+	float trq_integral;
+
+	float V1_fb,V2_fb,V3_fb;
+	float Va_fb, Vb_fb;
+
+	float delta_t;
+	float fw_time;
+	float psi_min;
+	float fw_Ki;
+
+} dtc_type_t;
+
 typedef enum
 {
 	/*Errors*/
@@ -187,6 +242,8 @@ typedef enum
 	SPI_ERROR,
 	ENCODER_READ_ERROR,
 	ENDAT_INIT_ERROR,
+	RESOLVER_READ_ERROR,
+	AD2S_INIT_ERROR,
 	VELOCITY_EXCEEDS_MAXIMUM,
 	PWM_OVERMODULATION,
 	INVERSE_TRANSFORM_TIMEOUT,
@@ -393,6 +450,14 @@ typedef struct __attribute__((packed))
 	float overvoltage_thres;
 	float undervoltage_thres;
 
+	uint32_t encoder_max_value;
+	uint8_t use_single_encoder_offset;
+	uint8_t encoder_sample_div;
+
+	uint8_t resolver_resolution;
+	uint8_t resolver_exc_freq;
+	uint8_t resolver_np;
+
 	float ma1max;
 	float ma3;
 
@@ -499,7 +564,6 @@ typedef struct {
 	float Id_ref, Iq_ref;
 	float Iq_ref_request;
 	float fund_freq;
-	double flux_position;
 	float *Ts;
 	float w1;
 	float w2;
@@ -520,6 +584,7 @@ typedef struct {
 	double Vzs;
 	double V1_inj, V2_inj, V3_inj;
 	double Vd, Vq, Va, Vb, Va_filt, Vb_filt;
+	double Vd_6th, Vq_6th, Va_6th, Vb_6th;
 	int32_t V1_u16t, V2_u16t, V3_u16t;
 	float Vdc;
 	float Vdc_max;
@@ -528,10 +593,6 @@ typedef struct {
 	uint32_t V1_out, V2_out, V3_out;
 
 	volatile uint32_t t_adc;
-	uint32_t t_angle;
-	float dt_out;
-	uint32_t t_out;
-	float dphi_out;
 	float t_prev;
 
 	int32_t d_array[DQ_ARRAY_SIZE], q_array[DQ_ARRAY_SIZE];
@@ -541,7 +602,8 @@ typedef struct {
 
 	double Vdq_total;
 
-	double psi;
+	double psi_d;
+	double psi_q;
 	float w1_no_lpf;
 
 	float wr_est;
@@ -732,6 +794,9 @@ typedef struct {
 	float dec_d;
 	float active_rd;
 
+	float Ld;
+	float Lq;
+
 	float Kp_q;
 	float Ki_q;
 	float Ra_q;
@@ -921,8 +986,7 @@ typedef struct{
 
 	uint32_t time,tick,max_time;
 	uint32_t time3, tick3;
-	uint16_t position_num, position_num_prev;
-	uint16_t position_num_comp;
+	uint32_t position_num;
 	uint32_t data;
 	uint32_t data2;
 	uint32_t data_all;
@@ -930,19 +994,6 @@ typedef struct{
 	uint32_t fault;
 	uint32_t start;
 	uint32_t revolutions;
-
-	double position;
-	double prev_position;
-	float *Ts;
-	double tau;
-	double position_for_diff;
-	double prev_position_for_diff;
-	double velocity;
-	double velocity_previous;
-	double velocity_tmp;
-	int32_t velocity_rpm;
-	int32_t rotation_flag;
-	int8_t rotation_flag_zero;
 
 	HAL_StatusTypeDef rx_status;
 	HAL_StatusTypeDef tx_status;
@@ -954,12 +1005,9 @@ typedef struct{
 	uint8_t while_counter;
 
 	uint8_t calc_crc;
-	uint8_t crc_error_cnt;
 	uint16_t dphi_max;
 	uint8_t startup_flag;
-	uint8_t txrx_error_cnt;
 	uint8_t evaluation_error_cnt;
-	uint8_t total_errors;
 
 } EnDat;
 
@@ -996,6 +1044,7 @@ extern Pwr_Lim    pwrlim;
 extern I2t i2t;
 extern Limiters lim;
 extern ctrl_type_t ctrl;
+extern ctrl_type_t ctrl_6th;
 
 extern mode_t control_mode_actual;
 extern mode_t control_mode_command;

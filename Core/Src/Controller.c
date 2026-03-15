@@ -2,6 +2,7 @@
 
 I_Output Idq_ref_output;
 CC_Output Vdq_output;
+CC_Output Vdq_output_6th;
 
 uint8_t nan_cnt, inf_cnt;
 
@@ -34,6 +35,7 @@ int16_t SpeedReferenceGenerator(ctrl_type_t *ctrl, float request);
 float Spd_Controller_Update(ctrl_type_t *ctrl, float spd_ref, float lim_max, float lim_min);
 float VoltageController(ctrl_type_t *ctrl, double Vmetro, double rise_time, double fall_time);
 float SpeedHardLimiter(ctrl_type_t *ctrl, float Iq_ref);
+void CurrentControl();
 
 void CC_Controller_Init(ctrl_type_t *ctrl, motor_parameters_t *mot_par) {
 
@@ -113,11 +115,18 @@ void CC_Controller_Init(ctrl_type_t *ctrl, motor_parameters_t *mot_par) {
 		ctrl->Kp_q = ctrl->ac * mot_par->Lq;
 		ctrl->Ki_q = ctrl->ac*ctrl->ac * mot_par->Lq;
 		ctrl->Ra_q = ctrl->ac * mot_par->Lq - mot_par->Rs;
+
+//		ctrl_6th.Kp_d = ctrl->Kp_d;
+//		ctrl_6th.Ki_d = ctrl->Ki_d;
+//		ctrl_6th.Ra_d = ctrl->Ra_d;
+//		ctrl_6th.Kp_q = ctrl->Kp_q;
+//		ctrl_6th.Ki_q = ctrl->Ki_q;
+//		ctrl_6th.Ra_q = ctrl->Ra_q;
 		break;
 	}
 	/*------------------*/
 	/* Clear controller variables */
-	ctrl->foc_out->psi = mot_par->psi_nom;
+	ctrl->foc_out->psi_d = mot_par->psi_nom;
 	ctrl->integrator_d = 0;
 	ctrl->integrator_q = 0;
 	ctrl->prevError_d  = 0;
@@ -139,6 +148,8 @@ void CC_Controller_Init(ctrl_type_t *ctrl, motor_parameters_t *mot_par) {
 
 	ctrl->Vdc_virtual_ramped = 0;
 
+//	ctrl_6th.Ts = ctrl->Ts;
+//	ctrl_6th.foc_out->psi_d = ctrl->foc_out->psi_d;
 }
 
 float spd_trise, spd_trise_sat;
@@ -179,11 +190,11 @@ void Spd_Controller_Gain_Calc(ctrl_type_t *ctrl)
 	switch(settings.mode)
 	{
 	case FOC:
-		if(ctrl->foc_out->psi > 1e-5)
+		if(ctrl->foc_out->psi_d > 1e-5)
 		{
-			ctrl->ba = 2* (ctrl->as * mot_par.J-mot_par.b)/(3 * mot_par.np*mot_par.np * ctrl->foc_out->psi);
-			ctrl->kps = 2 * ctrl->as * mot_par.J/(3 * mot_par.np*mot_par.np * ctrl->foc_out->psi);
-			ctrl->kis = 2 * ctrl->as*ctrl->as * mot_par.J/(3 * mot_par.np*mot_par.np * ctrl->foc_out->psi);
+			ctrl->ba = 2* (ctrl->as * mot_par.J-mot_par.b)/(3 * mot_par.np*mot_par.np * ctrl->foc_out->psi_d);
+			ctrl->kps = 2 * ctrl->as * mot_par.J/(3 * mot_par.np*mot_par.np * ctrl->foc_out->psi_d);
+			ctrl->kis = 2 * ctrl->as*ctrl->as * mot_par.J/(3 * mot_par.np*mot_par.np * ctrl->foc_out->psi_d);
 		}
 		break;
 	default:
@@ -257,7 +268,8 @@ float slew_rate_per_s;
 void Input_ramp(ctrl_type_t *ctrl,
                     float request,
                     float slew_rate,
-                    float *output)
+                    float *output,
+					float ts)
 {
     // If inverter disabled, force output to zero and return
     if (invstatus.actual_state == INVERTER_DISABLE) {
@@ -273,7 +285,7 @@ void Input_ramp(ctrl_type_t *ctrl,
     	ctrl->sign = (ctrl->diff < 0.0f) ? -1 : 1;
 
     	// Allowed step this sample
-    	allowed_step = ctrl->Ts_sp * slew_rate;
+    	allowed_step = ts * slew_rate;
 
     	// Apply the smaller of (remaining error) and (allowed step)
     	ctrl->additional = fminf(fabsf(ctrl->diff), allowed_step);
@@ -313,10 +325,10 @@ Errors_t speed_control(ctrl_type_t *ctrl)
 	{
 		/* generate speed controller's saturation limits*/
 		I_target = ctrl->limit.Imax;
-		Input_ramp(ctrl, I_target, ctrl->current_slew_rate, &ctrl->Imax_total);
+		Input_ramp(ctrl, I_target, ctrl->current_slew_rate, &ctrl->Imax_total, ctrl->Ts_sp);
 
 		I_target = ctrl->limit.Imin;
-		Input_ramp(ctrl, I_target, ctrl->current_slew_rate, &ctrl->Imin_total);
+		Input_ramp(ctrl, I_target, ctrl->current_slew_rate, &ctrl->Imin_total, ctrl->Ts_sp);
 		/*----------------------------------------------*/
 
 		speed_target = SpeedReferenceGenerator(ctrl, ctrl->velocity_request);
@@ -331,7 +343,7 @@ Errors_t speed_control(ctrl_type_t *ctrl)
 		ctrl->f32_trq_req = num_trq_req*settings.Imax_ph/settings.max_trq_num;
 		I_target = ctrl->f32_trq_req;
 
-		Input_ramp(ctrl, I_target, ctrl->current_slew_rate, &ctrl->f32_trq_req_ramped);
+		Input_ramp(ctrl, I_target, ctrl->current_slew_rate, &ctrl->f32_trq_req_ramped, ctrl->Ts_sp);
 
 		n_ref = (I_target >= 0) ? ctrl->limit.max_velocity : ctrl->limit.min_velocity;
 
@@ -371,10 +383,7 @@ Errors_t foc_torque_control(ctrl_type_t *ctrl, mode_t mode)
 		maxi = fabs(ctrl->foc_out->Iq_ref);
 	}
 
-	ctrl->Vdq = CC_Controller_Update(ctrl);
-
-	ctrl->foc_out->Vd = ctrl->Vdq.Vd;
-	ctrl->foc_out->Vq = ctrl->Vdq.Vq;
+	CurrentControl();
 
 	return INVERTER_OK;
 }
@@ -393,7 +402,7 @@ int16_t SpeedReferenceGenerator(ctrl_type_t *ctrl, float request)
 	else if((request - speed_ref) < 0) speed_target = max(request, ctrl->foc_out->motor_rpm - settings.spd_ref_offset);
 	else speed_target = request;
 
-	Input_ramp(ctrl, speed_target, speed_slew_rate, &speed_ref);
+	Input_ramp(ctrl, speed_target, speed_slew_rate, &speed_ref, ctrl->Ts_sp);
 
 	return (int16_t)speed_ref;
 }
@@ -480,7 +489,7 @@ I_Output FW_Controller_Update(ctrl_type_t *ctrl, float Iq_ref_fw, float Id_nom, 
 		ctrl->kfw = ctrl->afw/(2*mot_par.Ld*ctrl->foc_out->Vpeak * max(ctrl->wbase, fabs(ctrl->foc_out->w1)));
 
 		/*Calculate ideal Id for maximum torque, due to motor saliency*/
-		ctrl->Id_nom = (mot_par.Ld - mot_par.Lq) * mot_par.I_base * fabs(ctrl->foc_out->Iq_ref)/ ctrl->foc_out->psi;
+		ctrl->Id_nom = (mot_par.Ld - mot_par.Lq) * mot_par.I_base * fabs(ctrl->foc_out->Iq_ref)/ ctrl->foc_out->psi_d;
 
 		/*Anti-windup value for integrator, via output clamping*/
 		if(ctrl->Id_ref_nonsat > ctrl->Id_nom){
@@ -597,65 +606,160 @@ I_Output FW_Controller_Update(ctrl_type_t *ctrl, float Iq_ref_fw, float Id_nom, 
 	return Idq_ref_output;
 }
 
-CC_Output CC_Controller_Update(ctrl_type_t *ctrl)
-{
-	/*
-	* Error signal
-	*/
-	ctrl->error_d = ctrl->foc_out->Id_ref - ctrl->foc_out->Id;
-	ctrl->error_q = ctrl->foc_out->Iq_ref - ctrl->foc_out->Iq;
-	/*
-	* Proportional
-	*/
-	float proportional_d = ctrl->Kp_d * ctrl->error_d;
-	float proportional_q = ctrl->Kp_q * ctrl->error_q;
+/* Cutoff frequency for LPF on dψ/dθ */
+#define DPSI_LPF_FC_HZ  12000.f
 
-	/*
-	* Integral
-	*/
-	ctrl->integral_error_d = (ctrl->antiw_d/(ctrl->Kp_d))+ ctrl->error_d;
-	ctrl->integral_error_q = (ctrl->antiw_q/(ctrl->Kp_q))+ ctrl->error_q;
+static float lpf_dpsi_d = 0.f;
+static float lpf_dpsi_q = 0.f;
+static float prv_phi_use = 0.f;
+
+/* Wrap an angle into (-π, π] */
+static inline float wrap_angle_f(float a) {
+    a = fmodf(a, M_TWOPI);
+    if (a >  (float)M_PI) a -= M_TWOPI;
+    if (a <= -(float)M_PI) a += M_TWOPI;
+    return a;
+}
+
+static inline void compute_dpsi_dtheta(float phi_use, float Ts)
+{
+    /* Actual angle step this sample, wrapped to (-π, π] */
+    float dtheta = wrap_angle_f(phi_use - prv_phi_use);
+
+    /* Guard: derivative not meaningful at standstill */
+    if (fabsf(dtheta) < 1e-6f) {
+        /* Hold last filtered value — do not update */
+        prv_phi_use = phi_use;
+        return;
+    }
+
+    /* LUT indices bracketing the actual angle displacement */
+    float base    = phi_use * DELTA_LUT_ANGLE_COUNT / M_TWOPI;
+    float steps_f = dtheta  * DELTA_LUT_ANGLE_COUNT / M_TWOPI;
+
+    uint16_t phi_next = (uint16_t)roundf(base + steps_f + DELTA_LUT_ANGLE_COUNT)
+                        % DELTA_LUT_ANGLE_COUNT;
+    uint16_t phi_prev = (uint16_t)roundf(base - steps_f + DELTA_LUT_ANGLE_COUNT)
+                        % DELTA_LUT_ANGLE_COUNT;
+
+    /* Central difference */
+    float raw_d = (delta_psi_d_lut[phi_next] - delta_psi_d_lut[phi_prev]) / (2.f * fabsf(dtheta));
+    float raw_q = (delta_psi_q_lut[phi_next] - delta_psi_q_lut[phi_prev]) / (2.f * fabsf(dtheta));
+
+    /* First-order IIR low-pass: alpha = Ts / (Ts + 1/(2π·fc)) */
+    float alpha = Ts / (Ts + 1.f / (M_TWOPI * DPSI_LPF_FC_HZ));
+
+    lpf_dpsi_d += alpha * (raw_d - lpf_dpsi_d);
+    lpf_dpsi_q += alpha * (raw_q - lpf_dpsi_q);
+
+    prv_phi_use = phi_use;
+}
+
+uint16_t lut_idx_err;
+float k_m = 1.f;
+float comp_adv = 1.f;
+float prv_psi_d, prv_psi_q;
+float phi_use;
+
+float dpsi_dth_d, dpsi_dth_q;
+void CC_Controller_Update(ctrl_type_t *ctrl)
+{
+	Motor_LUT_Lookup(foc_out.Id, foc_out.Iq, &ctrl->Ld, &ctrl->Lq, &mot_par.psi_pm);
+
+	ctrl->Kp_d = ctrl->ac * ctrl->Ld;
+	ctrl->Ki_d = ctrl->ac*ctrl->ac * ctrl->Ld;
+	ctrl->Ra_d = ctrl->ac * ctrl->Ld - mot_par.Rs;
+	ctrl->Kp_q = ctrl->ac * ctrl->Lq;
+	ctrl->Ki_q = ctrl->ac*ctrl->ac * ctrl->Lq;
+	ctrl->Ra_q = ctrl->ac * ctrl->Lq - mot_par.Rs;
+
+    /*
+    * Error signal
+    */
+    ctrl->error_d = ctrl->foc_out->Id_ref - ctrl->foc_out->Id;
+    ctrl->error_q = ctrl->foc_out->Iq_ref - ctrl->foc_out->Iq;
+    /*
+    * Proportional
+    */
+    float proportional_d = ctrl->Kp_d * ctrl->error_d;
+    float proportional_q = ctrl->Kp_q * ctrl->error_q;
+
+    /*
+    * Integral
+    */
+    ctrl->integral_error_d = (ctrl->antiw_d / (ctrl->Kp_d)) + ctrl->error_d;
+    ctrl->integral_error_q = (ctrl->antiw_q / (ctrl->Kp_q)) + ctrl->error_q;
 
     ctrl->integrator_d = ctrl->integrator_d + 0.5f * ctrl->Ki_d * ctrl->Ts * (ctrl->integral_error_d + ctrl->prevError_d);
     ctrl->integrator_q = ctrl->integrator_q + 0.5f * ctrl->Ki_q * ctrl->Ts * (ctrl->integral_error_q + ctrl->prevError_q);
 
-    ctrl->active_rd = ctrl->Ra_d * ctrl->foc_out->Id;	//active resistance Ra
+    ctrl->active_rd = ctrl->Ra_d * ctrl->foc_out->Id;
     ctrl->active_rq = ctrl->Ra_q * ctrl->foc_out->Iq;
-	/*
-	* Compute output
-	*/
-    ctrl->dec_d = ctrl->foc_out->wr_control * mot_par.Lq * ctrl->foc_out->Iq; //decoupling
-    ctrl->dec_q = ctrl->foc_out->wr_control * mot_par.Ld * ctrl->foc_out->Id;
 
-    ctrl->Eq = ctrl->foc_out->wr_control * ctrl->foc_out->psi;		//back EMF
+    /*
+    * Compute output
+    */
+    phi_use = fmodf(foc_out.phi_in + comp_adv * foc_out.wr * ctrl->Ts, M_TWOPI);
+    uint16_t phi_u16 = (uint16_t)roundf(phi_use * DELTA_LUT_ANGLE_COUNT / M_TWOPI);
+    if (phi_u16 >= DELTA_LUT_ANGLE_COUNT)
+    {
+        phi_u16 = DELTA_LUT_ANGLE_COUNT - 1;
+        lut_idx_err = phi_u16;
+    }
 
-    ctrl->Vd_nonsat = (proportional_d + ctrl->integrator_d - ctrl->dec_d + ctrl->active_rd) ;			//d component
-    ctrl->Vq_nonsat = (proportional_q + ctrl->integrator_q + ctrl->dec_q - ctrl->active_rq + ctrl->Eq);	//q component
+    float Is = sqrtf(foc_out.Id_ref * foc_out.Id_ref + foc_out.Iq_ref * foc_out.Iq_ref);
+    float k = (Is - MOTOR_SAT_START_CURR) / (LUT_CURR - MOTOR_SAT_START_CURR);
+    if (k < 0) k = 0;
 
-	/* Store error and measurement for later use */
+//    ctrl->Ld = mot_par.Ld;
+//    ctrl->Lq = mot_par.Lq;
+
+    ctrl->dec_d =  foc_out.wr_control * ctrl->Lq * foc_out.Iq;  /* decoupling */
+    ctrl->dec_q =  foc_out.wr_control * ctrl->Ld * foc_out.Id;
+
+    compute_dpsi_dtheta(phi_use, ctrl->Ts);
+    dpsi_dth_d = k*lpf_dpsi_d;
+    dpsi_dth_q = k*lpf_dpsi_q;
+
+    foc_out.psi_d = mot_par.psi_pm + k_m * k * delta_psi_d_lut[phi_u16];
+    foc_out.psi_q = k_m * k * delta_psi_q_lut[phi_u16];
+
+    ctrl->Ed = foc_out.wr_control * foc_out.psi_q - foc_out.wr_control * dpsi_dth_d;
+    ctrl->Eq = foc_out.wr_control * foc_out.psi_d + foc_out.wr_control * dpsi_dth_q;
+
+    ctrl->Vd_nonsat = proportional_d + ctrl->integrator_d - ctrl->dec_d + ctrl->active_rd + ctrl->Ed;
+    ctrl->Vq_nonsat = proportional_q + ctrl->integrator_q - ctrl->dec_q - ctrl->active_rq + ctrl->Eq;
+
     ctrl->prevError_d = ctrl->integral_error_d;
     ctrl->prevError_q = ctrl->integral_error_q;
+}
 
-    Vdq_output = voltage_sat(ctrl);
+void CurrentControl()
+{
+	CC_Controller_Update(&ctrl);
+//	CC_Controller_Update(&ctrl_6th);
 
-    /*Scale for star connection*/
-    Vdq_output.Vd = Vdq_output.Vd;
-    Vdq_output.Vq = Vdq_output.Vq;
+    voltage_sat(&ctrl, &ctrl_6th);
 
-	return Vdq_output;
 }
 
 float vmetro;
 float Vnom;
 
-CC_Output voltage_sat(ctrl_type_t *ctrl)
+
+void voltage_sat(ctrl_type_t *ctrl, ctrl_type_t *ctrl_6th)
 {
 	float Vd = ctrl->Vd_nonsat;// / sett_control.D_coeff;
 	float Vq = ctrl->Vq_nonsat;// / sett_control.D_coeff;
 
-	CC_Output Vdq_output;
+	float Vd_6th = ctrl_6th->Vd_nonsat;
+	float Vq_6th = ctrl_6th->Vq_nonsat;
+
+	float Vd_total = Vd + Vd_6th;
+	float Vq_total = Vq + Vq_6th;
+
 	/* Return controller output */
-    ctrl->Vtot = sqrt(Vd*Vd + Vq*Vq);
+    ctrl->Vtot = sqrt(Vd_total*Vd_total + Vq_total*Vq_total);
 
     /*Saturation for star connection should 1/sqrt(3) lower than delta connection sat*/
     /*3rd harmonic will be injected later, so output can be MA1MAX larger*/
@@ -666,6 +770,8 @@ CC_Output voltage_sat(ctrl_type_t *ctrl)
 
     ctrl->Vd_sat = Vd*Vnom/ctrl->Vmax;
     ctrl->Vq_sat = Vq*Vnom/ctrl->Vmax;
+    ctrl_6th->Vd_sat = Vd_6th*Vnom/ctrl->Vmax;
+    ctrl_6th->Vq_sat = Vq_6th*Vnom/ctrl->Vmax;
 
     /*If gate drivers are disabled, set output manually to zero to avoid integrator build-up*/
 	if(invstatus.hw_status_type.critical_hw_status != HW_INVERTER_ENABLED){
@@ -677,18 +783,27 @@ CC_Output voltage_sat(ctrl_type_t *ctrl)
 		ctrl->integrator_q = 0;
 		ctrl->antiw_d = 0;
 		ctrl->antiw_q = 0;
+
+		ctrl_6th->Vd_nonsat = 0;
+		ctrl_6th->Vq_nonsat = 0;
+		ctrl_6th->Vd_sat = 0;
+		ctrl_6th->Vq_sat = 0;
+		ctrl_6th->integrator_d = 0;
+		ctrl_6th->integrator_q = 0;
+		ctrl_6th->antiw_d = 0;
+		ctrl_6th->antiw_q = 0;
+
 	}
 
     /* Scale outputs in per unit for correct timer arr conversion */
-	Vdq_output.Vd = ctrl->Vd_sat * settings.ma1max/ ctrl->foc_out->Vpeak;
-	Vdq_output.Vq = ctrl->Vq_sat * settings.ma1max/ ctrl->foc_out->Vpeak;
-
-//	vmetro = sqrtf(powf(ctrl->Vd_sat, 2.0f) + powf(ctrl->Vq_sat, 2.0f));
+	foc_out.Vd = ctrl->Vd_sat * settings.ma1max/ ctrl->foc_out->Vpeak;
+	foc_out.Vq = ctrl->Vq_sat * settings.ma1max/ ctrl->foc_out->Vpeak;
+	foc_out.Vd_6th = ctrl_6th->Vd_sat * settings.ma1max/ ctrl->foc_out->Vpeak;
+	foc_out.Vq_6th = ctrl_6th->Vq_sat * settings.ma1max/ ctrl->foc_out->Vpeak;
 
 	ctrl->antiw_d = ctrl->Vd_sat  - ctrl->Vd_nonsat;
 	ctrl->antiw_q = ctrl->Vq_sat  - ctrl->Vq_nonsat;
 
-	return Vdq_output;
 }
 
 float VoltageController(ctrl_type_t *ctrl, double Vmetro, double rise_time, double fall_time)
@@ -733,22 +848,22 @@ uint8_t ednan, w1nan;
 static inline void w1_from_BEMF_mcm(ctrl_type_t *ctrl)
 {
 	/*calc flux*/
-	ctrl->dpsi = (ctrl->foc_out->Id_ref * mot_par.LM - ctrl->foc_out->psi) * mot_par.RR / mot_par.LM;
+	ctrl->dpsi = (ctrl->foc_out->Id_ref * mot_par.LM - ctrl->foc_out->psi_d) * mot_par.RR / mot_par.LM;
 
-	ctrl->foc_out->psi += ctrl->Ts * ctrl->dpsi;
+	ctrl->foc_out->psi_d += ctrl->Ts * ctrl->dpsi;
 
-	if(ctrl->foc_out->psi > 1e-5)
+	if(ctrl->foc_out->psi_d > 1e-5)
 	{
 		fval1 = ctrl->foc_out->Iq_ref * mot_par.RR;
 		fval2 = ctrl->Ed * ctrl->lamda_s;
-		fval3 = ctrl->foc_out->psi;
+		fval3 = ctrl->foc_out->psi_d;
 		ctrl->phase_error = ((fval1 - (fval2)) / fval3);
 	}
 
 	if(invstatus.hw_status_type.critical_hw_status != HW_INVERTER_ENABLED)
 	{
 		ctrl->phase_error = 0;
-		ctrl->foc_out->psi = 0;
+		ctrl->foc_out->psi_d = 0;
 	}
 	if(isnan(ctrl->Ed) || isinf(ctrl->Ed) || fabs(ctrl->Ed) > 500.0)
 	{
@@ -772,22 +887,22 @@ static inline void w1_from_BEMF_mcm(ctrl_type_t *ctrl)
 static inline void w1_from_BEMF_scvm(ctrl_type_t *ctrl)
 {
 	/*calc flux*/
-	ctrl->dpsi = (ctrl->foc_out->Id_ref * mot_par.LM - ctrl->foc_out->psi) * mot_par.RR / mot_par.LM;
+	ctrl->dpsi = (ctrl->foc_out->Id_ref * mot_par.LM - ctrl->foc_out->psi_d) * mot_par.RR / mot_par.LM;
 
-	ctrl->foc_out->psi += ctrl->Ts * ctrl->dpsi;
+	ctrl->foc_out->psi_d += ctrl->Ts * ctrl->dpsi;
 
-	if(ctrl->foc_out->psi > 1e-5)
+	if(ctrl->foc_out->psi_d > 1e-5)
 	{
 		fval1 = ctrl->Eq;
 		fval2 = ctrl->Ed * ctrl->lamda_s;
-		fval3 = ctrl->foc_out->psi;
+		fval3 = ctrl->foc_out->psi_d;
 		ctrl->phase_error = ((fval1 - (fval2)) / fval3);
 	}
 
 	if(invstatus.hw_status_type.critical_hw_status != HW_INVERTER_ENABLED)
 	{
 		ctrl->phase_error = 0;
-		ctrl->foc_out->psi = 0;
+		ctrl->foc_out->psi_d = 0;
 	}
 
 	/*lpf filter for w1*/
@@ -830,7 +945,7 @@ void MSCVM(ctrl_type_t *ctrl)
 
 	w1_from_BEMF_scvm(ctrl);
 
-	if(foc_out.psi > mot_par.psi_min/1.1f)ctrl->foc_out->wr_est_nolp = ctrl->foc_out->w1 - ctrl->foc_out->Iq_ref * mot_par.RR / foc_out.psi;
+	if(foc_out.psi_d > mot_par.psi_min/1.1f)ctrl->foc_out->wr_est_nolp = ctrl->foc_out->w1 - ctrl->foc_out->Iq_ref * mot_par.RR / foc_out.psi_d;
 	else ctrl->foc_out->wr_est_nolp = 0;
 
 	ctrl->foc_out->wr_est += ctrl->Ts * ctrl->al_scvm * (ctrl->foc_out->wr_est_nolp - ctrl->foc_out->wr_est);

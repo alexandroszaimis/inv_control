@@ -16,6 +16,7 @@ foc_type_t foc_out;
 Inv_Error_Handler error_handler;
 Pwr_Lim    pwrlim;
 ctrl_type_t ctrl;
+ctrl_type_t ctrl_6th;
 I2t i2t;
 Limiters lim;
 

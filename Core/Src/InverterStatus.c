@@ -135,7 +135,7 @@ Errors_t MCU_Implausibilty_Check(InvStatus *invstatus){
 
 Errors_t OCD(foc_type_t *foc)
 {
-	if(foc->I1 > settings.ocd_thres || foc->I2 > settings.ocd_thres || foc->I3 > settings.ocd_thres){
+	if(fabsf(foc->I1) > settings.ocd_thres || fabsf(foc->I2) > settings.ocd_thres || fabsf(foc->I3) > settings.ocd_thres){
 		return OCD_FAULT;
 	}
 

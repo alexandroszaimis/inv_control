@@ -21,10 +21,12 @@
 #include "adc.h"
 
 /* USER CODE BEGIN 0 */
-uint16_t adc_buf2[ADC_BUF_LEN2] __attribute__((aligned(32), section(".adc_dma_sec_1")));
-uint16_t adc_buf3[ADC_BUF_LEN3] __attribute__((aligned(32), section(".adc_dma_sec_2")));
+uint32_t adc_buf2[ADC_BUF_LEN2] __attribute__((aligned(32), section(".adc_dma_sec_1")));
+uint32_t adc_buf3[ADC_BUF_LEN3] __attribute__((aligned(32), section(".adc_dma_sec_2")));
 
 uint32_t ADC1_FS;
+uint32_t ADC2_FS;
+uint32_t ADC3_FS;
 /* USER CODE END 0 */
 
 ADC_HandleTypeDef hadc1;
@@ -54,9 +56,9 @@ void MX_ADC1_Init(void)
   */
   hadc1.Instance = ADC1;
   hadc1.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV2;
-  hadc1.Init.Resolution = ADC_RESOLUTION_10B;
+  hadc1.Init.Resolution = ADC_RESOLUTION_16B;
   hadc1.Init.ScanConvMode = ADC_SCAN_ENABLE;
-  hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+  hadc1.Init.EOCSelection = ADC_EOC_SEQ_CONV;
   hadc1.Init.LowPowerAutoWait = DISABLE;
   hadc1.Init.ContinuousConvMode = DISABLE;
   hadc1.Init.NbrOfConversion = 1;
@@ -87,7 +89,7 @@ void MX_ADC1_Init(void)
   */
   sConfigInjected.InjectedChannel = ADC_CHANNEL_2;
   sConfigInjected.InjectedRank = ADC_INJECTED_RANK_1;
-  sConfigInjected.InjectedSamplingTime = ADC_SAMPLETIME_8CYCLES_5;
+  sConfigInjected.InjectedSamplingTime = ADC_SAMPLETIME_1CYCLE_5;
   sConfigInjected.InjectedSingleDiff = ADC_DIFFERENTIAL_ENDED;
   sConfigInjected.InjectedOffsetNumber = ADC_OFFSET_NONE;
   sConfigInjected.InjectedOffset = 0;
@@ -96,7 +98,7 @@ void MX_ADC1_Init(void)
   sConfigInjected.InjectedDiscontinuousConvMode = DISABLE;
   sConfigInjected.AutoInjectedConv = DISABLE;
   sConfigInjected.QueueInjectedContext = DISABLE;
-  sConfigInjected.ExternalTrigInjecConv = ADC_EXTERNALTRIGINJEC_T4_TRGO;
+  sConfigInjected.ExternalTrigInjecConv = ADC_EXTERNALTRIGINJEC_T1_TRGO;
   sConfigInjected.ExternalTrigInjecConvEdge = ADC_EXTERNALTRIGINJECCONV_EDGE_RISING;
   sConfigInjected.InjecOversamplingMode = ENABLE;
   sConfigInjected.InjecOversampling.Ratio = 8;
@@ -124,25 +126,19 @@ void MX_ADC1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN ADC1_Init 2 */
-
-  if(settings.sampling_timing == SYNC) sConfigInjected.ExternalTrigInjecConv = ADC_EXTERNALTRIGINJEC_T1_TRGO;
-
-
   if (HAL_ADC_DeInit(&hadc1) != HAL_OK)
   {
 	  Error_Handler();
   }
 
-  if(settings.Fs_trq <= 60)
-  {
-	  hadc1.Init.Resolution = ADC_RESOLUTION_16B;
+  if(settings.Fs_trq <= 25)
 	  sConfigInjected.InjecOversampling.Ratio = 8;
-  }
+  else if(settings.Fs_trq <= 50)
+	  sConfigInjected.InjecOversampling.Ratio = 4;
+  else if(settings.Fs_trq <= 100)
+	  sConfigInjected.InjecOversampling.Ratio = 2;
   else
-  {
-	  hadc1.Init.Resolution = ADC_RESOLUTION_10B;
-	  sConfigInjected.InjecOversampling.Ratio = 16;
-  }
+  	  sConfigInjected.InjecOversampling.Ratio = 1;
 
   if(settings.sampling_timing == SYNC)
   {
@@ -155,8 +151,9 @@ void MX_ADC1_Init(void)
 
   hadc1.Instance = ADC1;
   hadc1.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV2;
+  hadc1.Init.Resolution = ADC_RESOLUTION_14B;
   hadc1.Init.ScanConvMode = ADC_SCAN_ENABLE;
-  hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+  hadc1.Init.EOCSelection = ADC_EOC_SEQ_CONV;
   hadc1.Init.LowPowerAutoWait = DISABLE;
   hadc1.Init.ContinuousConvMode = DISABLE;
   hadc1.Init.NbrOfConversion = 1;
@@ -220,11 +217,24 @@ void MX_ADC1_Init(void)
 	  Error_Handler();
   }
 
-  if(hadc1.Init.Resolution == ADC_RESOLUTION_16B) ADC1_FS = 65535*sConfigInjected.InjecOversampling.Ratio;
-
-  else if (hadc1.Init.Resolution == ADC_RESOLUTION_12B)  ADC1_FS = 4095*sConfigInjected.InjecOversampling.Ratio;
-
-  else if (hadc1.Init.Resolution == ADC_RESOLUTION_10B)  ADC1_FS = 1023*sConfigInjected.InjecOversampling.Ratio;
+  switch(hadc1.Init.Resolution)
+  {
+  case ADC_RESOLUTION_8B:
+	  ADC1_FS = 256*sConfigInjected.InjecOversampling.Ratio;
+	  break;
+  case ADC_RESOLUTION_10B:
+  	  ADC1_FS = 1024*sConfigInjected.InjecOversampling.Ratio;
+  	  break;
+  case ADC_RESOLUTION_12B:
+  	  ADC1_FS = 4096*sConfigInjected.InjecOversampling.Ratio;
+  	  break;
+  case ADC_RESOLUTION_14B:
+  	  ADC1_FS = 16384*sConfigInjected.InjecOversampling.Ratio;
+  	  break;
+  case ADC_RESOLUTION_16B:
+  	  ADC1_FS = 65536*sConfigInjected.InjecOversampling.Ratio;
+  	  break;
+  }
   /* USER CODE END ADC1_Init 2 */
 
 }
@@ -259,8 +269,8 @@ void MX_ADC2_Init(void)
   hadc2.Init.Overrun = ADC_OVR_DATA_PRESERVED;
   hadc2.Init.LeftBitShift = ADC_LEFTBITSHIFT_NONE;
   hadc2.Init.OversamplingMode = ENABLE;
-  hadc2.Init.Oversampling.Ratio = 2;
-  hadc2.Init.Oversampling.RightBitShift = ADC_RIGHTBITSHIFT_1;
+  hadc2.Init.Oversampling.Ratio = 8;
+  hadc2.Init.Oversampling.RightBitShift = ADC_RIGHTBITSHIFT_NONE;
   hadc2.Init.Oversampling.TriggeredMode = ADC_TRIGGEREDMODE_SINGLE_TRIGGER;
   hadc2.Init.Oversampling.OversamplingStopReset = ADC_REGOVERSAMPLING_CONTINUED_MODE;
   if (HAL_ADC_Init(&hadc2) != HAL_OK)
@@ -272,7 +282,7 @@ void MX_ADC2_Init(void)
   */
   sConfig.Channel = ADC_CHANNEL_10;
   sConfig.Rank = ADC_REGULAR_RANK_1;
-  sConfig.SamplingTime = ADC_SAMPLETIME_64CYCLES_5;
+  sConfig.SamplingTime = ADC_SAMPLETIME_8CYCLES_5;
   sConfig.SingleDiff = ADC_DIFFERENTIAL_ENDED;
   sConfig.OffsetNumber = ADC_OFFSET_NONE;
   sConfig.Offset = 0;
@@ -301,7 +311,7 @@ void MX_ADC2_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN ADC2_Init 2 */
-
+  ADC2_FS = 65536*hadc2.Init.Oversampling.Ratio;
   /* USER CODE END ADC2_Init 2 */
 
 }
@@ -322,7 +332,7 @@ void MX_ADC3_Init(void)
   /** Common config
   */
   hadc3.Instance = ADC3;
-  hadc3.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV2;
+  hadc3.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV4;
   hadc3.Init.Resolution = ADC_RESOLUTION_12B;
   hadc3.Init.DataAlign = ADC3_DATAALIGN_RIGHT;
   hadc3.Init.ScanConvMode = ADC_SCAN_ENABLE;
@@ -352,7 +362,7 @@ void MX_ADC3_Init(void)
   */
   sConfig.Channel = ADC_CHANNEL_1;
   sConfig.Rank = ADC_REGULAR_RANK_1;
-  sConfig.SamplingTime = ADC3_SAMPLETIME_47CYCLES_5;
+  sConfig.SamplingTime = ADC3_SAMPLETIME_12CYCLES_5;
   sConfig.SingleDiff = ADC_DIFFERENTIAL_ENDED;
   sConfig.OffsetNumber = ADC_OFFSET_NONE;
   sConfig.Offset = 0;
@@ -435,7 +445,7 @@ void MX_ADC3_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN ADC3_Init 2 */
-
+  ADC3_FS = 4096*16;//hadc3.Init.Oversampling.Ratio;
   /* USER CODE END ADC3_Init 2 */
 
 }
@@ -485,6 +495,9 @@ void HAL_ADC_MspInit(ADC_HandleTypeDef* adcHandle)
     GPIO_InitStruct.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(GPIOF, &GPIO_InitStruct);
 
+    /* ADC1 interrupt Init */
+    HAL_NVIC_SetPriority(ADC_IRQn, 0, 0);
+    HAL_NVIC_EnableIRQ(ADC_IRQn);
   /* USER CODE BEGIN ADC1_MspInit 1 */
 
   /* USER CODE END ADC1_MspInit 1 */
@@ -528,8 +541,8 @@ void HAL_ADC_MspInit(ADC_HandleTypeDef* adcHandle)
     hdma_adc2.Init.Direction = DMA_PERIPH_TO_MEMORY;
     hdma_adc2.Init.PeriphInc = DMA_PINC_DISABLE;
     hdma_adc2.Init.MemInc = DMA_MINC_ENABLE;
-    hdma_adc2.Init.PeriphDataAlignment = DMA_PDATAALIGN_HALFWORD;
-    hdma_adc2.Init.MemDataAlignment = DMA_MDATAALIGN_HALFWORD;
+    hdma_adc2.Init.PeriphDataAlignment = DMA_PDATAALIGN_WORD;
+    hdma_adc2.Init.MemDataAlignment = DMA_MDATAALIGN_WORD;
     hdma_adc2.Init.Mode = DMA_CIRCULAR;
     hdma_adc2.Init.Priority = DMA_PRIORITY_LOW;
     hdma_adc2.Init.FIFOMode = DMA_FIFOMODE_DISABLE;
@@ -540,6 +553,9 @@ void HAL_ADC_MspInit(ADC_HandleTypeDef* adcHandle)
 
     __HAL_LINKDMA(adcHandle,DMA_Handle,hdma_adc2);
 
+    /* ADC2 interrupt Init */
+    HAL_NVIC_SetPriority(ADC_IRQn, 0, 0);
+    HAL_NVIC_EnableIRQ(ADC_IRQn);
   /* USER CODE BEGIN ADC2_MspInit 1 */
 
   /* USER CODE END ADC2_MspInit 1 */
@@ -585,8 +601,8 @@ void HAL_ADC_MspInit(ADC_HandleTypeDef* adcHandle)
     hdma_adc3.Init.Direction = DMA_PERIPH_TO_MEMORY;
     hdma_adc3.Init.PeriphInc = DMA_PINC_DISABLE;
     hdma_adc3.Init.MemInc = DMA_MINC_ENABLE;
-    hdma_adc3.Init.PeriphDataAlignment = DMA_PDATAALIGN_HALFWORD;
-    hdma_adc3.Init.MemDataAlignment = DMA_MDATAALIGN_HALFWORD;
+    hdma_adc3.Init.PeriphDataAlignment = DMA_PDATAALIGN_WORD;
+    hdma_adc3.Init.MemDataAlignment = DMA_MDATAALIGN_WORD;
     hdma_adc3.Init.Mode = DMA_CIRCULAR;
     hdma_adc3.Init.Priority = DMA_PRIORITY_LOW;
     hdma_adc3.Init.FIFOMode = DMA_FIFOMODE_DISABLE;
@@ -631,6 +647,15 @@ void HAL_ADC_MspDeInit(ADC_HandleTypeDef* adcHandle)
 
     HAL_GPIO_DeInit(GPIOF, GPIO_PIN_11|GPIO_PIN_12);
 
+    /* ADC1 interrupt Deinit */
+  /* USER CODE BEGIN ADC1:ADC_IRQn disable */
+    /**
+    * Uncomment the line below to disable the "ADC_IRQn" interrupt
+    * Be aware, disabling shared interrupt may affect other IPs
+    */
+    /* HAL_NVIC_DisableIRQ(ADC_IRQn); */
+  /* USER CODE END ADC1:ADC_IRQn disable */
+
   /* USER CODE BEGIN ADC1_MspDeInit 1 */
 
   /* USER CODE END ADC1_MspDeInit 1 */
@@ -658,6 +683,16 @@ void HAL_ADC_MspDeInit(ADC_HandleTypeDef* adcHandle)
 
     /* ADC2 DMA DeInit */
     HAL_DMA_DeInit(adcHandle->DMA_Handle);
+
+    /* ADC2 interrupt Deinit */
+  /* USER CODE BEGIN ADC2:ADC_IRQn disable */
+    /**
+    * Uncomment the line below to disable the "ADC_IRQn" interrupt
+    * Be aware, disabling shared interrupt may affect other IPs
+    */
+    /* HAL_NVIC_DisableIRQ(ADC_IRQn); */
+  /* USER CODE END ADC2:ADC_IRQn disable */
+
   /* USER CODE BEGIN ADC2_MspDeInit 1 */
 
   /* USER CODE END ADC2_MspDeInit 1 */
@@ -693,6 +728,7 @@ void HAL_ADC_MspDeInit(ADC_HandleTypeDef* adcHandle)
 }
 
 /* USER CODE BEGIN 1 */
+uint32_t adc_buf[3];
 HAL_StatusTypeDef ADC_Init(){
 	 /* Calibrate all ADCs */
 	  if(HAL_ADCEx_Calibration_Start(&hadc1, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED) != HAL_OK){
@@ -739,10 +775,13 @@ HAL_StatusTypeDef ADC_Init(){
 	  }
 
 	  /* ADC's for Current Sense using TIM1 trigger */
-	  if(HAL_ADCEx_InjectedStart(&hadc1) != HAL_OK){
+	  if(HAL_ADCEx_InjectedStart_IT(&hadc1) != HAL_OK){
 		  return HAL_ERROR;
 	  }
 
+//	  if(HAL_ADC_Start_DMA(&hadc1, (uint32_t*)adc_buf, ADC_BUF_LEN2) != HAL_OK){
+//		  return HAL_ERROR;
+//	  }
 	  if(HAL_ADC_Start_DMA(&hadc2, (uint32_t*)adc_buf2, ADC_BUF_LEN2) != HAL_OK){
 		  return HAL_ERROR;
 	  }

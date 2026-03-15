@@ -77,6 +77,8 @@ HAL_StatusTypeDef uart_status;
 
 uint8_t usb_conn;
 
+HAL_StatusTypeDef sv_st;
+
 void HARDCOREDELAY(){
 	HAL_Delay(2000);
 }
@@ -102,8 +104,6 @@ uint32_t tx_time = 10000;
 uint32_t temp_time = 1000;
 
 uint16_t log_buf2[16];
-
-HAL_StatusTypeDef sv_st;
 
 /* USER CODE END PV */
 
@@ -212,6 +212,8 @@ int main(void)
 
   /* Inverter Initialization */
   ctrl.foc_out = &foc_out;
+  ctrl_6th.foc_out = &foc_out;
+
   Vref = &supply.vref;
   ctrl.num_max_trq = 21000;
   ctrl.num_min_trq = -21000;
@@ -235,6 +237,10 @@ int main(void)
   if(EnDat_Init(&endat, &hspi1) != ENDAT_OK){
 	  Inverter_Error_Handler(ENDAT_INIT_ERROR);
   }
+  if(AD2S_Init(&ad2s, &hspi3, settings.resolver_resolution) != AD2S_OK)
+	  Inverter_Error_Handler(AD2S_INIT_ERROR);
+
+  read_encoder_init();
 
   /*Set constants for temp sensing*/
   Temp_Init(&supply, &igbt_temp, &motor_temp);
@@ -419,16 +425,12 @@ void PeriphCommonClock_Config(void)
 
   LL_RCC_SetCLKPClockSource(LL_RCC_CLKP_CLKSOURCE_HSI);
 }
-uint16_t cnt_ctrl,cnt_ctrl2;
+
 /* USER CODE BEGIN 4 */
 Errors_t control_run()
 {
 	Errors_t status = INVERTER_OK;
-	cnt_ctrl++;
-	status = read_encoder(&foc_out);
-	if(status != INVERTER_OK) return status;
 
-	foc_out.motor_rpm_actual = foc_out.wr*60.0f/(2.0f*M_PI*mot_par.np);
 	switch(settings.motor_type)
 	{
 	case PMSM:
@@ -438,21 +440,15 @@ Errors_t control_run()
 			status = v_f_control(&foc_out);
 			break;
 		case RESOLVER_CALIBRATION:
-			cnt_ctrl2++;
-			status = resolver_learn(&foc_out);
+			status = calibrate_resolver();
 			break;
 		default://FOC
-			/* Align the inverter's d-axis to the motor's pm flux d-axis*/
-			foc_out.phi = foc_out.flux_position;//foc_out.encoder_offset + foc_out.flux_position;
-			foc_out.wr_control = foc_out.wr;
 			status = FOC_Run();
 			break;
 		}
 
 		break;
 	case INDUCTION:
-		if(settings.sensored_control) foc_out.wr_control = foc_out.wr;
-		else foc_out.wr_control = foc_out.wr_est;
 
 		switch(settings.mode)
 		{
@@ -476,32 +472,14 @@ Errors_t control_run()
 	}
 
 //	if(invstatus.actual_state == INVERTER_ENABLE) measure_Rs();
-	foc_out.wm = foc_out.wr_control/mot_par.np;
-	foc_out.motor_rpm = foc_out.wm*60.0f/(2.0f*M_PI);
-
 	return status;
 }
 
-uint32_t dtout;
-
-volatile uint32_t sp_time;
-volatile uint32_t max_slow_loop_ts;
-volatile uint32_t cc_time;
-uint32_t max_cc_time,max_sp_time;
-
-volatile uint32_t slow_loop_ts, slow_loop_tick;
-volatile uint32_t fast_loop_ts, fast_loop_tick;
-volatile uint32_t max_fast_loop_ts;
-
-uint8_t timeout_cnt;
 uint32_t data_cnt;
 uint32_t ts_divider;
 uint32_t msg_cnt;
 void fast_loop(ctrl_type_t *ctrl)
 {
-	GET_TICKS(fast_loop_ts, fast_loop_tick, CLK_CYCLES());
-	if(fast_loop_ts > max_fast_loop_ts) max_fast_loop_ts = fast_loop_ts;
-
 	Errors_t status = 0;
 
 	/*save injected adc values synchronous to the switching frequency for later use. *
@@ -512,10 +490,6 @@ void fast_loop(ctrl_type_t *ctrl)
 	foc_out.I2 = ADCVAL_TO_AMPERE(foc_out.adcval.value2);
 	foc_out.I3 = ADCVAL_TO_AMPERE(foc_out.adcval.value3);
 
-	foc_out.t_out = CLK_CYCLES();
-
-	dtout = foc_out.t_out - foc_out.t_angle;
-
 	if(start.status == DONE){
 
 		status = OCD(&foc_out);
@@ -524,12 +498,6 @@ void fast_loop(ctrl_type_t *ctrl)
 		status = control_run();
 		if(status != INVERTER_OK) Inverter_Error_Handler(status);
 
-		if(cc_time > fast_loop_ts)
-		{
-			timeout_cnt++;
-			if(timeout_cnt >= 2) Inverter_Error_Handler(INVERSE_TRANSFORM_TIMEOUT);
-		}
-
 		data_cnt++;
 		if(data_cnt >= settings.data_logger_ts_div && usb_send_data_batch_flag){
 			usb_accumulate_data();
@@ -537,20 +505,10 @@ void fast_loop(ctrl_type_t *ctrl)
 			data_cnt = 0;
 		}
 	}
-	cc_time = CLK_CYCLES() - fast_loop_tick;
-	if(cc_time > max_cc_time) max_cc_time = cc_time;
 }
-
-#define RESET_MEAS_INTERVAL 5000
-uint32_t last_time_meas;
-
-interval_t intervals;
 
 void slow_loop(ctrl_type_t *ctrl)
 {
-	GET_TICKS(slow_loop_ts, slow_loop_tick, CLK_CYCLES());
-	if(slow_loop_ts > max_slow_loop_ts) max_slow_loop_ts = slow_loop_ts;
-
 	Errors_t status = speed_control(ctrl);
 	if(status != INVERTER_OK) Inverter_Error_Handler(status);
 
@@ -558,26 +516,6 @@ void slow_loop(ctrl_type_t *ctrl)
 	{
 		adc_offset_calibration();
 	}
-	sp_time = CLK_CYCLES() - slow_loop_tick;
-	if(sp_time > max_sp_time) max_sp_time = sp_time;
-
-	if(usb_send_data_batch_flag) last_time_meas = TIME_MS(); //dont reset the values if logging is enabled because then the monitor is inactive
-
-	if(TIME_MS() - last_time_meas > RESET_MEAS_INTERVAL) // sample and hold for proper monitor
-	{
-		intervals.cc_time = max_cc_time/550.0f;
-		intervals.cc_ts = max_fast_loop_ts/550.0f;
-		intervals.sp_time = max_sp_time/550.0f;
-		intervals.sp_ts = max_slow_loop_ts/550.0f;
-
-		max_cc_time = cc_time;
-		max_sp_time = sp_time;
-		max_fast_loop_ts = fast_loop_ts;
-		max_slow_loop_ts = slow_loop_ts;
-
-		last_time_meas = TIME_MS();
-	}
-
 }
 
 TIM_HandleTypeDef *pwm_tim_handle;
@@ -653,7 +591,7 @@ void set_control_loop_timer()
 			fast_loop_tim_ticks = TIM_CLK/(settings.Fs_trq*1000*fast_loop_tim_psc);
 			set_psc(&fast_loop_tim_ticks, &fast_loop_tim_psc, settings.Fs_trq*1000);
 			fast_loop_tim_handle->Instance->PSC = fast_loop_tim_psc - 1;
-			fast_loop_tim_handle->Instance->ARR = fast_loop_tim_ticks;
+			fast_loop_tim_handle->Instance->ARR = fast_loop_tim_ticks-1;
 			ctrl.Ts = 1.0/(double)(settings.Fs_trq*1000);
 
 			HAL_TIM_Base_Start_IT(fast_loop_tim_handle);
@@ -805,7 +743,15 @@ void Error_Handler(void)
 	  }
 
 	  total_time_error_handler = TIME_US() - total_tick_error_handler;
-	  if(total_time_error_handler > settings.mcu_reset_interval*1e3) NVIC_SystemReset();
+	  if(total_time_error_handler > settings.mcu_reset_interval*1e3)
+		  {
+		  	  if(settings.mode != RESOLVER_CALIBRATION)
+			  {
+		  		  sett_control.reset_flash = 1;
+			  	  sv_st = handle_settings(&settings);
+			  }
+			  NVIC_SystemReset();
+		  }
 
 	  invstatus.hw_status_type = Hardware_Read_Status();
 

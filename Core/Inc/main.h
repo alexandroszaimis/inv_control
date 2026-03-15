@@ -67,8 +67,8 @@ extern TIM_HandleTypeDef *pwm_tim_handle;
 
 /* Exported constants --------------------------------------------------------*/
 /* USER CODE BEGIN EC */
-extern uint16_t adc_buf2[ADC_BUF_LEN2];
-extern uint16_t adc_buf3[ADC_BUF_LEN3];
+extern uint32_t adc_buf2[ADC_BUF_LEN2];
+extern uint32_t adc_buf3[ADC_BUF_LEN3];
 extern volatile uint32_t cc_time;
 extern volatile uint32_t sp_time;
 extern volatile uint32_t fast_loop_ts;

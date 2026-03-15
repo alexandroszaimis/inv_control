@@ -21,7 +21,7 @@
 #define RESET_PWM_C()			LL_GPIO_ResetOutputPin(GPIOE, GPIO_PIN_13);
 #define RESET_PWM_CN()			LL_GPIO_ResetOutputPin(GPIOE, GPIO_PIN_12);
 
-#define CAN_TIMEOUT             3000
+#define CAN_TIMEOUT             500
 
 extern TIM_HandleTypeDef htim1;
 

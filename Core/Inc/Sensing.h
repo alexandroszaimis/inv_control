@@ -20,6 +20,8 @@
 #define TS_CAL1_TEMP	30.0
 #define TS_CAL2_TEMP	130.0
 
+extern uint32_t ADC2_FS;
+extern uint32_t ADC3_FS;
 extern Moving_avg Vdc_average;
 extern Moving_avg vref_avg;
 extern Moving_avg mov_avg_3V3;

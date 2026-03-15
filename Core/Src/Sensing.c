@@ -24,7 +24,7 @@ Moving_avg mov_avg_igbt_temp;
 Moving_avg mov_avg_motor_temp;
 Moving_avg mov_avg_mcu_temp;
 
-int32_t vref_arr[SUPPLY_ARRAY_SIZE];
+int32_t vref_arr[VREF_ARRAY_SIZE];
 int32_t Vdc_arr[VDC_ARRAY_SIZE];
 int32_t V3V3_arr[SUPPLY_ARRAY_SIZE], V5V0_arr[SUPPLY_ARRAY_SIZE], V5V6_arr[SUPPLY_ARRAY_SIZE], V12V0_arr[SUPPLY_ARRAY_SIZE], V24V0_arr[SUPPLY_ARRAY_SIZE];
 int32_t amb_temp_arr[SUPPLY_ARRAY_SIZE], amb_hum_arr[SUPPLY_ARRAY_SIZE], igbt_temp_arr[IGBT_TEMP_ARRAY_SIZE], motor_temp_arr[MOTOR_TEMP_ARRAY_SIZE], mcu_temp_arr[SUPPLY_ARRAY_SIZE];
@@ -42,7 +42,7 @@ void Temp_Init(Supply *supply, IGBT_Temp *igbt_temp, Motor_Temp *motor_temp)
 
 	Vdc_average.sample_number = VDC_ARRAY_SIZE;
 	Vdc_average.array = Vdc_arr;
-	vref_avg.sample_number = SUPPLY_ARRAY_SIZE;
+	vref_avg.sample_number = VREF_ARRAY_SIZE;
 	vref_avg.array = vref_arr;
 	mov_avg_3V3.sample_number = SUPPLY_ARRAY_SIZE;
 	mov_avg_3V3.array = V3V3_arr;
@@ -139,7 +139,7 @@ Errors_t Motor_Temp_sense(Supply *supply, Motor_Temp *motor_temp)
 
 	return INVERTER_OK;
 }
-
+float vref_f32;
 /* Runs continuously to monitor Low voltage levels */
 Errors_t Supply_sense(Supply *supply, Moving_avg *vref_avg)
 {
@@ -151,7 +151,8 @@ Errors_t Supply_sense(Supply *supply, Moving_avg *vref_avg)
 			vref_avg->value = adc_buf3[3];
 			supply->vrefint = Moving_Average(vref_avg);
 			uint16_t vref_cal = *VREFINT_CAL;
-			supply->vref = 3.3 * 16.0 * (double)vref_cal/(double)supply->vrefint;
+			supply->vref = 3.3 * (double)ADC3_FS/4096.0 * (double)vref_cal/(double)supply->vrefint;
+			vref_f32 = supply->vref;
 
 			mov_avg_3V3.value = adc_buf2[2];
 			supply->supply_3V3 = (float)Moving_Average(&mov_avg_3V3)*2*supply->vref/ADC2_FS;
@@ -218,7 +219,7 @@ Errors_t Vdc_sense(Supply *supply,  foc_type_t *foc, Moving_avg *Vdc_average)
 		Vdc_tick = TIME_US();
 		/* LV Supply Voltage Sensing*/
 		Vdc_average->value = adc_buf2[0];
-		supply->Vdc_adc = (uint16_t)Moving_Average(Vdc_average);
+		supply->Vdc_adc = Moving_Average(Vdc_average);
 
 		supply->Vdc_adc_voltage = (supply->Vdc_adc - ADC2_FS/2.0f)*2.0f*supply->vref/ADC2_FS - 0.00146;
 

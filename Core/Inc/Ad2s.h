@@ -50,9 +50,9 @@
 #define SOFT_RESET 0xF0
 #define FAULT 0xFF
 
-#define EXC_FREQ 10 // Selected Excitation frequency in kHz
 #define AD2S_CLOCK_FREQ 8 // Mhz
-#define SPI_TIMEOUT 1
+#define SPI_TIMEOUT 2
+#define SPI_TIMEOUT_US 5
 
 typedef enum
 {
@@ -79,11 +79,10 @@ typedef struct {
 	uint16_t cfg_error;
 	uint16_t error_cnt;
 
-	uint16_t uint_velocity;
-	uint16_t uint_position;
+	uint16_t velocity_u16;
+	uint16_t position_u16;
 	int32_t sign;
 
-	float position;
 	float velocity;
 	float velocity_prev;
 	float float_velocity_rps;
@@ -105,6 +104,12 @@ typedef enum {
 	CONFIGURATION = 2
 
 }Ad2s_mode;
+
+extern Ad2s ad2s;
+extern HAL_StatusTypeDef HAL_SPI_Receive_us(SPI_HandleTypeDef *hspi, uint8_t *pData, uint16_t Size, uint32_t Timeout);
+extern HAL_StatusTypeDef HAL_SPI_TransmitReceive_us(SPI_HandleTypeDef *hspi, const uint8_t *pTxData, uint8_t *pRxData, uint16_t Size, uint32_t Timeout);
+
+extern void cl_delay(uint32_t del);
 
 AD2S_Status_t AD2S_Init(Ad2s *ad2s, SPI_HandleTypeDef *SPI_Handle, uint8_t resolution);
 

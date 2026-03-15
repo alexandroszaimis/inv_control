@@ -62,6 +62,8 @@ extern uint8_t TxData2[8];
 extern PCD_HandleTypeDef hpcd_USB_OTG_HS;
 extern DMA_HandleTypeDef hdma_adc2;
 extern DMA_HandleTypeDef hdma_adc3;
+extern ADC_HandleTypeDef hadc1;
+extern ADC_HandleTypeDef hadc2;
 extern DAC_HandleTypeDef hdac1;
 extern FDCAN_HandleTypeDef hfdcan1;
 extern SPI_HandleTypeDef hspi1;
@@ -120,7 +122,8 @@ void HardFault_Handler(void)
 
 	  /* Reset all of the GPIOE Port to reset all pwm pins*/
 	  GPIOE->BSRR |= 0xffff0000;
-
+	  sett_control.reset_flash = 1;
+	  handle_settings(&settings);
 //	  sett_control.reset_flash = 1;
 //	  handle_settings(&settings);
     /* USER CODE END W1_HardFault_IRQn 0 */
@@ -286,6 +289,21 @@ void DMA1_Stream4_IRQHandler(void)
   /* USER CODE BEGIN DMA1_Stream4_IRQn 1 */
 
   /* USER CODE END DMA1_Stream4_IRQn 1 */
+}
+
+/**
+  * @brief This function handles ADC1 and ADC2 global interrupts.
+  */
+void ADC_IRQHandler(void)
+{
+  /* USER CODE BEGIN ADC_IRQn 0 */
+
+  /* USER CODE END ADC_IRQn 0 */
+  HAL_ADC_IRQHandler(&hadc1);
+  HAL_ADC_IRQHandler(&hadc2);
+  /* USER CODE BEGIN ADC_IRQn 1 */
+
+  /* USER CODE END ADC_IRQn 1 */
 }
 
 /**

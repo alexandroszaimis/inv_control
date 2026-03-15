@@ -253,12 +253,12 @@ I_Lim PowerLimiter(Pwr_Lim *pwrlim, ctrl_type_t *ctrl, foc_type_t *foc){
 		pwrlim->min_trq = -fabs(settings.min_power * 1000.0f/ ctrl->foc_out->wm);
 
 		if(fabsf(ctrl->foc_out->Id_ref) > 0.5){
-			pwrlim->Iq_ref_max = pwrlim->max_trq/(3*mot_par.np/2 * (foc->psi + (mot_par.Ld - mot_par.Lq) * ctrl->foc_out->Id_ref));
-			pwrlim->Iq_ref_min = pwrlim->min_trq/(3*mot_par.np/2 * (foc->psi + (mot_par.Ld - mot_par.Lq) * ctrl->foc_out->Id_ref));
+			pwrlim->Iq_ref_max = pwrlim->max_trq/(3*mot_par.np/2 * (foc->psi_d + (mot_par.Ld - mot_par.Lq) * foc->Id_ref));
+			pwrlim->Iq_ref_min = pwrlim->min_trq/(3*mot_par.np/2 * (foc->psi_d + (mot_par.Ld - mot_par.Lq) * foc->Id_ref));
 		}
 		else{
-			pwrlim->Iq_ref_max = pwrlim->max_trq/(3*mot_par.np/2 * foc->psi);
-			pwrlim->Iq_ref_min = pwrlim->min_trq/(3*mot_par.np/2 * foc->psi);
+			pwrlim->Iq_ref_max = pwrlim->max_trq/(3*mot_par.np/2 * foc->psi_d);
+			pwrlim->Iq_ref_min = pwrlim->min_trq/(3*mot_par.np/2 * foc->psi_d);
 		}
 		Iq_lim.I_max = pwrlim->Iq_ref_max;
 		Iq_lim.I_min = pwrlim->Iq_ref_min;
@@ -292,7 +292,7 @@ Errors_t Power_Monitoring(Pwr_Lim *pwrlim, foc_type_t *foc){
 	foc->Iq_filt = (float)Moving_Average(&Iq_average) / 10000.0f;
 
 	if(fabs(foc->Id_filt) < 0.1)
-		Ld_est = ((mot_par.Rs * foc->Iq_filt - foc->Vq*foc->Vdc)/foc->wr - foc->psi)/foc->Id_filt;
+		Ld_est = ((mot_par.Rs * foc->Iq_filt - foc->Vq*foc->Vdc)/foc->wr - foc->psi_d)/foc->Id_filt;
 
 	if(fabs(foc->Iq_filt) < 0.1)
 		Lq_est = (mot_par.Rs * foc->Id_filt - foc->Vd*foc->Vdc)/(foc->wr*foc->Iq_filt);
@@ -308,13 +308,13 @@ Errors_t Power_Monitoring(Pwr_Lim *pwrlim, foc_type_t *foc){
 			pwrlim->psi_ref = foc_out.Id_ref*mot_par.Ld + mot_par.psi_pm;
 			pwrlim->psi_actual = foc_out.Id_filt*mot_par.Ld + mot_par.psi_pm;
 			/* torque output according to reference current */
-			pwrlim->trq_ref = 3*mot_par.np/2 * (foc->Iq_ref * foc->psi + (mot_par.Ld - mot_par.Lq) * foc->Iq_ref * foc->Id_ref);
+			pwrlim->trq_ref = 3*mot_par.np/2 * (foc->Iq_ref * foc->psi_d + (mot_par.Ld - mot_par.Lq) * foc->Iq_ref * foc->Id_ref);
 			/* torque output according to filtered actual current */
-			pwrlim->trq_actual = 3*mot_par.np/2 * (foc->Iq_filt * foc->psi + (mot_par.Ld - mot_par.Lq) * foc->Iq_filt * foc->Id_filt);
+			pwrlim->trq_actual = 3*mot_par.np/2 * (foc->Iq_filt * foc->psi_d + (mot_par.Ld - mot_par.Lq) * foc->Iq_filt * foc->Id_filt);
 		}
 		if(settings.motor_type == INDUCTION)
 		{
-			pwrlim->psi_ref = foc_out.psi;
+			pwrlim->psi_ref = foc->psi_d;
 			float dpsi = (foc_out.Id * mot_par.LM - pwrlim->psi_actual) * mot_par.RR / mot_par.LM;
 			u32_Ts_pwrlim = TIME_MS() - u32_tick_pwrlim;
 			u32_tick_pwrlim = TIME_MS();

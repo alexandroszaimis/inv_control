@@ -10,8 +10,7 @@
 
 #include "Ad2s.h"
 
-#define ENDAT_TIMEOUT         	3000
-#define ENDAT_TIMEOUT_THRESHOLD 12000
+#define ENDAT_TIMEOUT         	30
 
 typedef enum
 {
@@ -26,15 +25,15 @@ typedef enum
 
 }EnDat_Status_t;
 
-extern void cl_delay(uint32_t del);
-
 EnDat_Status_t EnDat_Init(EnDat *endat, SPI_HandleTypeDef *SPI_Handle);
 
 EnDat_Status_t EnDat_Read(EnDat *endat);
 
 EnDat_Status_t Endat_TransmitReceive(EnDat *endat);
 
-double Calculate_Velocity(EnDat *endat);
+HAL_StatusTypeDef HAL_SPI_Receive_us(SPI_HandleTypeDef *hspi, uint8_t *pData, uint16_t Size, uint32_t Timeout);
+
+HAL_StatusTypeDef HAL_SPI_TransmitReceive_us(SPI_HandleTypeDef *hspi, const uint8_t *pTxData, uint8_t *pRxData, uint16_t Size, uint32_t Timeout);
 
 EnDat_Status_t Evaluate_Data(EnDat *endat);
 

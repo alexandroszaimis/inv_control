@@ -400,6 +400,14 @@ void set_default_settings(settings_t* settings)
 	settings->overvoltage_thres = DEF_OVERVOLTAGE_THRESHOLD;
 	settings->undervoltage_thres = DEF_UNDERVOLTAGE_THRESHOLD;
 
+	settings->use_single_encoder_offset = DEF_USE_SINGLE_ENCODER_OFFSET;
+	settings->encoder_max_value  = DEF_ENCODER_MAX_VALUE;
+	settings->encoder_sample_div = DEF_ENCODER_SAMPLE_DIV;
+
+	settings->resolver_np = DEF_RESOLVER_NP;
+	settings->resolver_exc_freq = DEF_RESOLVER_EXCITATION;
+	settings->resolver_resolution = DEF_RESOLVER_RESOLUTION;
+
 	settings->ma1max = DEF_MA1MAX;
 	settings->ma3 = DEF_MA3;
 
@@ -462,43 +470,44 @@ HAL_StatusTypeDef handle_settings(settings_t *settings)
 
 // ----------------- Config -----------------
 #define OFFSET_MAGIC      0x4F464653u  // 'OFFS'
-#define OFFSET_VERSION    0x0001u
+#define OFFSET_VERSION    0x0002u      // v2 includes single_offset
 #define OFFSET_HDR_SIZE   32u          // MUST be 32B so payload starts 32B-aligned (FLASHWORD)
-
-// RESOLVER_OFFSET_ADDR must be 32-byte aligned for FLASHWORD programming
-// Example: #define RESOLVER_OFFSET_ADDR 0x080E0000u
 
 // ----------------- Types ------------------
 typedef struct __attribute__((packed)) {
     uint32_t magic;
     uint16_t version;
     uint16_t reserved;
-    uint32_t length;   // payload bytes (uint16_t array)
+    uint32_t length;   // payload bytes
     uint32_t crc32;    // CRC over payload bytes
     uint8_t  pad[OFFSET_HDR_SIZE - 16u]; // pad header to exactly 32 bytes
 } offset_hdr_t;
 
+// Helper: payload layout for v2
+// [0 .. 2*OFFSET_BUF_SIZE-1]          -> offset_buf bytes
+// [2*OFFSET_BUF_SIZE .. +1]           -> single_offset (uint16_t)
+// [+2 .. +3] (optional padding)       -> 0xFFFF (keeps payload 4B multiple; not strictly required)
+static inline uint32_t offset_payload_len_v2(void)
+{
+    const uint32_t buf_bytes = (uint32_t)(sizeof(uint16_t) * OFFSET_BUF_SIZE);
+    uint32_t len = buf_bytes + (uint32_t)sizeof(uint16_t); // + single_offset
+
+    // pad payload length up to 32B (FLASHWORD). Padding bytes will be 0xFF in flash.
+    len = (len + 31u) & ~31u;
+    return len;
+}
 // ----------------- Save -------------------
-HAL_StatusTypeDef offset_save_to_flash(const uint16_t *offset_buf)
+HAL_StatusTypeDef offset_save_to_flash(const uint16_t *offset_buf, uint16_t single_offset)
 {
     if (!offset_buf) return HAL_ERROR;
 
-    // Must be 32-byte aligned for FLASHWORD programming
     if (((uint32_t)RESOLVER_OFFSET_ADDR & 31u) != 0u) return HAL_ERROR;
 
-    const uint32_t payload_len = (uint32_t)(sizeof(uint16_t) * OFFSET_BUF_SIZE);
-
-    // Build header (32B)
-    offset_hdr_t hdr;
-    memset(&hdr, 0, sizeof(hdr));
-    hdr.magic    = OFFSET_MAGIC;
-    hdr.version  = OFFSET_VERSION;
-    hdr.reserved = 0;
-    hdr.length   = payload_len;
-    hdr.crc32    = crc32_calc((const void*)offset_buf, (size_t)payload_len);
+    const uint32_t buf_bytes   = (uint32_t)(sizeof(uint16_t) * OFFSET_BUF_SIZE);
+    const uint32_t payload_len = offset_payload_len_v2();
 
     const uint32_t base         = (uint32_t)RESOLVER_OFFSET_ADDR;
-    const uint32_t payload_addr = base + (uint32_t)sizeof(offset_hdr_t); // +32, aligned
+    const uint32_t payload_addr = base + (uint32_t)sizeof(offset_hdr_t); // +32 aligned
     const size_t   total        = (size_t)sizeof(offset_hdr_t) + (size_t)payload_len;
 
     // ---- Erase ----
@@ -508,39 +517,48 @@ HAL_StatusTypeDef offset_save_to_flash(const uint16_t *offset_buf)
     erase.TypeErase    = FLASH_TYPEERASE_SECTORS;
     erase.Banks        = USER_CONFIG_BANK;
     erase.Sector       = GetSector(RESOLVER_OFFSET_ADDR);
-    erase.NbSectors    = 1; // IMPORTANT: total must fit in erased area
+    erase.NbSectors    = 2; // ensure total fits in this erased sector
     erase.VoltageRange = FLASH_VOLTAGE_RANGE_3;
 
     HAL_StatusTypeDef st = HAL_FLASH_Unlock();
     if (st != HAL_OK) return st;
 
-    // Avoid ISRs executing from flash while flash is busy
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
 
     st = HAL_FLASHEx_Erase(&erase, &sector_err);
     if (st != HAL_OK) goto out_lock;
 
-    // ---- Program header + payload in 32-byte FLASHWORD chunks ----
     __attribute__((aligned(32))) uint32_t scratch[8];
 
-    // 1) header (32 bytes exactly, one FLASHWORD)
-    memset(scratch, 0xFF, sizeof(scratch));
-    memcpy(scratch, &hdr, sizeof(hdr));
+    // ---- 1) Program payload in 32-byte FLASHWORD chunks ----
+    const uint8_t *buf_src = (const uint8_t*)offset_buf;
 
-    st = HAL_FLASH_Program(FLASH_TYPEPROGRAM_FLASHWORD,
-                           (uint32_t)base,
-                           (uint64_t)(uintptr_t)scratch);
-    if (st != HAL_OK) goto out_lock;
-
-    // 2) payload
-    const uint8_t *src = (const uint8_t*)offset_buf;
     for (size_t off = 0; off < payload_len; off += 32) {
-        const size_t remain = payload_len - off;
-        const size_t chunk  = (remain >= 32) ? 32 : remain;
 
+        // default padding = 0xFF
         memset(scratch, 0xFF, sizeof(scratch));
-        memcpy(scratch, src + off, chunk);
+
+        // Fill this 32B block from the logical payload stream
+        // payload stream:
+        //   [0 .. buf_bytes-1]                = offset_buf bytes
+        //   [buf_bytes .. buf_bytes+1]        = single_offset (LE)
+        //   [rest .. payload_len-1]           = 0xFF padding
+        for (size_t i = 0; i < 32; i++) {
+            size_t p = off + i;
+            uint8_t v = 0xFFu;
+
+            if (p < buf_bytes) {
+                v = buf_src[p];
+            } else if (p < (buf_bytes + sizeof(uint16_t))) {
+                size_t k = p - buf_bytes; // 0 or 1
+                v = (uint8_t)((single_offset >> (8u * k)) & 0xFFu);
+            } else {
+                v = 0xFFu;
+            }
+
+            ((uint8_t*)scratch)[i] = v;
+        }
 
         st = HAL_FLASH_Program(FLASH_TYPEPROGRAM_FLASHWORD,
                                (uint32_t)(payload_addr + (uint32_t)off),
@@ -551,31 +569,63 @@ HAL_StatusTypeDef offset_save_to_flash(const uint16_t *offset_buf)
     __DSB();
     __ISB();
 
-    // Invalidate D-cache for region we wrote
-    uintptr_t start = (uintptr_t)base;
-    uintptr_t start_aligned = start & ~(uintptr_t)31;
-    size_t len_aligned = (size_t)((total + (start - start_aligned) + 31) & ~(size_t)31);
+    // Invalidate D-cache for the payload region we wrote (important on H7)
+    {
+        uintptr_t start = (uintptr_t)payload_addr;
+        uintptr_t start_aligned = start & ~(uintptr_t)31;
+        size_t len_aligned = (size_t)((payload_len + (start - start_aligned) + 31) & ~(size_t)31);
+        SCB_InvalidateDCache_by_Addr((uint32_t*)start_aligned, (int32_t)len_aligned);
+        __DSB(); __ISB();
+    }
 
-    SCB_InvalidateDCache_by_Addr((uint32_t *)start_aligned, (int32_t)len_aligned);
+    // ---- 2) Compute CRC over payload in FLASH using your one-shot function ----
+    const void *flash_payload = (const void*)payload_addr;
+    uint32_t payload_crc = crc32_calc(flash_payload, (size_t)payload_len);
+
+    // ---- 3) Program header LAST (so it contains correct CRC) ----
+    offset_hdr_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic    = OFFSET_MAGIC;
+    hdr.version  = OFFSET_VERSION;
+    hdr.reserved = 0;
+    hdr.length   = payload_len;
+    hdr.crc32    = payload_crc;
+
+    memset(scratch, 0xFF, sizeof(scratch));
+    memcpy(scratch, &hdr, sizeof(hdr));
+
+    st = HAL_FLASH_Program(FLASH_TYPEPROGRAM_FLASHWORD,
+                           (uint32_t)base,
+                           (uint64_t)(uintptr_t)scratch);
+    if (st != HAL_OK) goto out_lock;
+
     __DSB();
     __ISB();
 
-    // ---- Verify (header + CRC of flash payload) ----
+    // Invalidate D-cache for header too
+    {
+        uintptr_t start = (uintptr_t)base;
+        uintptr_t start_aligned = start & ~(uintptr_t)31;
+        size_t len_aligned = (size_t)((total + (start - start_aligned) + 31) & ~(size_t)31);
+        SCB_InvalidateDCache_by_Addr((uint32_t*)start_aligned, (int32_t)len_aligned);
+        __DSB(); __ISB();
+    }
+
+    // ---- Verify ----
     {
         volatile const offset_hdr_t *fh = (volatile const offset_hdr_t *)base;
 
         if (fh->magic != OFFSET_MAGIC ||
             fh->version != OFFSET_VERSION ||
             fh->length != payload_len ||
-            fh->crc32 != hdr.crc32)
+            fh->crc32 != payload_crc)
         {
             st = HAL_ERROR;
             goto out_lock;
         }
 
-        volatile const void *flash_payload = (volatile const void *)payload_addr;
-        uint32_t flash_crc = crc32_calc((const void*)flash_payload, (size_t)payload_len);
-        if (flash_crc != hdr.crc32) {
+        uint32_t flash_crc = crc32_calc((const void*)payload_addr, (size_t)payload_len);
+        if (flash_crc != payload_crc) {
             st = HAL_ERROR;
             goto out_lock;
         }
@@ -588,27 +638,35 @@ out_lock:
 }
 
 // ----------------- Load -------------------
-bool offset_load_from_flash(uint16_t *offset_buf_out)
+bool offset_load_from_flash(uint16_t *offset_buf_out, uint16_t *single_offset_out)
 {
-    if (!offset_buf_out) return false;
+    if (!offset_buf_out || !single_offset_out) return false;
 
     const uint32_t base = (uint32_t)RESOLVER_OFFSET_ADDR;
-
     const volatile offset_hdr_t *hdr = (const volatile offset_hdr_t *)base;
 
     if (hdr->magic != OFFSET_MAGIC) return false;
     if (hdr->version != OFFSET_VERSION) return false;
 
-    const uint32_t expected_len = (uint32_t)(sizeof(uint16_t) * OFFSET_BUF_SIZE);
-    if (hdr->length != expected_len) return false;
+    const uint32_t buf_bytes   = (uint32_t)(sizeof(uint16_t) * OFFSET_BUF_SIZE);
+    const uint32_t payload_len = offset_payload_len_v2();
+
+    if (hdr->length != payload_len) return false;
 
     const volatile uint8_t *payload =
         (const volatile uint8_t *)(base + (uint32_t)sizeof(offset_hdr_t)); // +32
 
+    // CRC check (over full padded payload)
     const uint32_t crc = crc32_calc((const void*)payload, (size_t)hdr->length);
     if (crc != hdr->crc32) return false;
 
-    memcpy(offset_buf_out, (const void*)payload, (size_t)hdr->length);
+    // Copy table
+    memcpy(offset_buf_out, (const void*)payload, (size_t)buf_bytes);
+
+    // Read single_offset (little-endian) right after the table bytes
+    const uint8_t *p = (const uint8_t*)payload + buf_bytes;
+    *single_offset_out = (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+
     return true;
 }
 
@@ -622,14 +680,14 @@ void handle_resolver_offset()
 	{
 		invstatus.forced_state = INVERTER_DISABLE;
 		GD_Enable(&invstatus, &pwrlim, 1);
-		offs_save_ret = offset_save_to_flash((uint16_t*)offset_buf);
+		offs_save_ret = offset_save_to_flash(offset_buf, single_offset);
 		save_offset_buf_flag = 0;
 		NVIC_SystemReset();
 	}
 
 	if(load_offset_buf_flag)
 	{
-		offs_load_ret = offset_load_from_flash((uint16_t*)offset_buf);
+		offs_load_ret = offset_load_from_flash(offset_buf, &single_offset);
 		load_offset_buf_flag = 0;
 	}
 }
